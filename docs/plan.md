@@ -16,6 +16,11 @@ developed and on the jig when it is built.
   back.
 - **Any language for keywords.** Libraries are programs behind a line protocol, so jig firmware tools, instrument
   drivers and scripts serve alike.
+- **Designed by an outsider.** The one who wrote the firmware, person or AI, does not design its tests: a fresh
+  agent that sees only the requirements, datasheets and the jig's keywords does. The suite says who designed it
+  and from what (`designed-by`, `requirements`), and the pages and history keep it.
+- **Written for the next reader.** Comments are part of the suite: what it tests, why each test is there, where
+  each limit comes from; shown in the view, the pages and to the AI.
 - **Your data, your database.** Plain files by default; where the history goes after that is the user's choice.
 
 ## AI first, and fun
@@ -68,6 +73,13 @@ Three ways, chosen per suite and per library, not once for a whole organisation:
    what it is for: `testcraft import output.xml --unit ID` takes a Robot run into the unit's history and the
    TestCraft pages, and a small Robot library gives Robot suites TestCraft's `check` with limits and reasons and the
    unit's identity.
+
+## Done (0.0.3)
+
+Comments as part of the suite: suite, test and step descriptions (limit sources) in the view, report, log,
+`show --json` and output.json; RF `<doc>` imported. `designed-by` and `requirements`; `check` hints at what is
+missing. The view's "Ask AI for tests" hands the design to a fresh agent without the firmware source; "Ask AI to
+describe it" writes a test's comments.
 
 ## Done (0.0.2)
 

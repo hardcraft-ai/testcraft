@@ -54,6 +54,8 @@ pub struct StepResult {
     pub ms: u64,
     /// Steps inside this one (a keyword made of keywords, a loop's rounds).
     pub children: Vec<StepResult>,
+    /// The suite's words on what the step is for.
+    pub note: Option<String>,
 }
 
 impl StepResult {
@@ -78,11 +80,17 @@ pub struct CaseResult {
     pub ms: u64,
     /// The test's line in its suite (0 when not known).
     pub line: usize,
+    /// The suite's words on why the test is there.
+    pub doc: String,
 }
 
 #[derive(Clone, Debug)]
 pub struct RunResult {
     pub suite: String,
+    /// The suite's words on what it is about.
+    pub doc: String,
+    pub designed_by: Option<String>,
+    pub requirements: Vec<String>,
     pub tests_app: String,
     pub board: Option<String>,
     pub hash: String,
@@ -274,6 +282,7 @@ impl<'a> Runner<'a> {
             start,
             ms: 0,
             children: vec![],
+            note: st.note.clone(),
         };
         let out = (|| -> Result<Option<String>, String> {
             let args: Vec<String> = st.args.iter().map(|a| self.subst(a)).collect::<Result<_, _>>()?;
@@ -394,6 +403,7 @@ impl<'a> Runner<'a> {
             start,
             ms: 0,
             line: c.line,
+            doc: c.doc.clone(),
         };
         if let Some(e) = setup_failed {
             r.status = Status::Fail;
@@ -493,6 +503,9 @@ pub fn run(suite: &Suite, source: &str, set: &Settings) -> Result<RunResult, Str
     };
     Ok(RunResult {
         suite: suite.name.clone(),
+        doc: suite.doc.clone(),
+        designed_by: suite.designed_by.clone(),
+        requirements: suite.requirements.clone(),
         tests_app: suite.tests_app.clone(),
         board: suite.board.clone(),
         hash: suite.hash.clone(),
@@ -523,6 +536,9 @@ fn step_json(s: &StepResult) -> Json {
     ]);
     if let Some(a) = &s.assign {
         j.set("assign", Json::str(a.as_str()));
+    }
+    if let Some(n) = &s.note {
+        j.set("note", Json::str(n.as_str()));
     }
     if let Some(v) = &s.value {
         j.set("value", Json::str(v.as_str()));
@@ -568,6 +584,9 @@ impl RunResult {
         Json::obj(vec![
             ("testcraft", Json::str(env!("CARGO_PKG_VERSION"))),
             ("suite", Json::str(self.suite.as_str())),
+            ("doc", Json::str(self.doc.as_str())),
+            ("designed_by", opt(&self.designed_by)),
+            ("requirements", Json::Arr(self.requirements.iter().map(|r| Json::str(r.as_str())).collect())),
             ("tests_app", Json::str(self.tests_app.as_str())),
             ("board", opt(&self.board)),
             ("suite_hash", Json::str(self.hash.as_str())),
@@ -591,6 +610,7 @@ impl RunResult {
                         .map(|t| {
                             Json::obj(vec![
                                 ("name", Json::str(t.name.as_str())),
+                                ("doc", Json::str(t.doc.as_str())),
                                 ("tags", Json::Arr(t.tags.iter().map(|x| Json::str(x.as_str())).collect())),
                                 ("line", Json::Num(t.line as f64)),
                                 ("status", Json::str(t.status.word())),

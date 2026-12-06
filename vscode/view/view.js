@@ -28,6 +28,7 @@
     ['Test', 'A question to the board with an answer that can be checked: does the supply stay between 3.2 and 3.4 V?'],
     ['Limit', 'The range a value must be in to pass. Written once, with where it came from: a datasheet, or good boards measured.'],
     ['Smoke test', 'The first quick look after a change: does it power up, boot and answer. If there is smoke, stop here.'],
+    ['Independent test design', 'The tests are designed by someone who did not write the firmware, from what the board must do. The author tests what the code does; an outsider tests what it should do, and catches the mistakes the author cannot see.'],
     ['Unit test', 'A test of one small piece of code on its own, usually on the computer, without the board.'],
     ['Hardware-in-the-loop (HIL)', 'The real board on a bench, driven and measured by the tests, as part of CI.'],
     ['CI (continuous integration)', 'Tests that run by themselves when code changes: after a commit, before a merge, every night.'],
@@ -140,6 +141,7 @@
       if (g) box.append(g);
       if (!done.check.ok) box.append(el('div', { class: 'why', text: done.message }));
     }
+    if (step.note) box.append(el('div', { class: 'note', text: step.note }));
     return box;
   }
 
@@ -168,6 +170,9 @@
       t.tags.filter((x) => !STAGE_IDS.includes(x)).forEach((x) => chips.append(el('span', { class: 'chip', text: x })));
       if (t.when) chips.append(el('span', { class: 'chip', text: `needs: ${(S.options.find((o) => o.id === t.when) || {}).name || t.when}` }));
       c.append(chips);
+      if (t.doc) c.append(el('div', { class: 'doc', text: t.doc }));
+      else c.append(el('div', { class: 'nodoc' }, el('span', { text: 'No description yet: why is this test here?' }),
+        el('button', { text: '✨ Ask AI to describe it', onclick: () => send({ type: 'ask', kind: 'describe', test: t.name }) })));
     }
     // A failed measurement says why beside its gauge; the card says it only for other failures.
     const checkFailed = res && res.steps && res.steps.some((x) => x.check && !x.check.ok);
@@ -182,6 +187,7 @@
       const done = res && res.steps ? res.steps.find((x) => x.line === s.line) : null;
       const mark = done ? (done.status === 'PASS' ? '✔' : done.status === 'FAIL' ? '✘' : '○') : '·';
       const txt = `${s.assign ? '${' + s.assign + '} = ' : ''}${s.keyword} ${s.args.join('  ')}`;
+      if (s.note) det.append(el('div', { class: 'snote', text: s.note }));
       det.append(
         el('div', { class: `s ${done ? done.status : ''}`, onclick: () => send({ type: 'line', line: s.line }) }, el('span', { text: mark }), el('span', { text: txt }),
           done && (done.value != null || done.message) ? el('span', { class: 'v', text: done.message && done.status === 'FAIL' ? done.message : `→ ${done.value}` }) : null),
@@ -224,6 +230,13 @@
       ),
     );
     if (problems.length) main.append(problemBox());
+    if (S.doc) main.append(el('div', { class: 'doc suite', text: S.doc }));
+    main.append(
+      S.designed_by
+        ? el('div', { class: 'designed' }, el('b', { text: 'Designed by ' }), S.designed_by, S.requirements.length ? el('span', { text: ` · from ${S.requirements.join('; ')}` }) : null)
+        : el('div', { class: 'designed missing', title: 'Tests are worth most when someone other than the firmware’s author designs them from the requirements' },
+            'Who designed these tests is not recorded. Best: an outsider, from the requirements, not from the code.'),
+    );
 
     // When and with what
     const stages = el('div', { class: 'stages' });

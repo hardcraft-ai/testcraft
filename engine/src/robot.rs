@@ -113,6 +113,7 @@ fn step(n: &Node, unit_var: Option<&str>, unit: &mut Option<String>) -> StepResu
         start,
         ms,
         children,
+        note: n.child("doc").map(|d| d.text.clone()).filter(|d| !d.is_empty()),
     }
 }
 
@@ -166,6 +167,7 @@ impl Walk<'_> {
                         start,
                         ms,
                         line: c.attr("line").and_then(|l| l.parse().ok()).unwrap_or(0),
+                        doc: c.child("doc").map(|d| d.text.clone()).unwrap_or_default(),
                     });
                 }
                 "suite" => self.suite(c, &here, false),
@@ -202,6 +204,9 @@ pub fn import(text: &str, path: &str, opt: &Import) -> Result<RunResult, String>
     };
     Ok(RunResult {
         suite: name.clone(),
+        doc: top.child("doc").map(|d| d.text.clone()).unwrap_or_default(),
+        designed_by: None,
+        requirements: vec![],
         tests_app: opt.tests_app.clone().unwrap_or_else(|| slug(&name)),
         board: None,
         hash,

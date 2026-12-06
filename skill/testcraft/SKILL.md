@@ -30,10 +30,23 @@ measurement with a limit. Not "the radio works" but "the gateway hears at least 
 - Parts fitted on some units only are `option`s and their tests `when OPTION`.
 - `input firmware` and a `check ${fw} == ${firmware}`: the unit runs what was flashed.
 
-`testcraft check SUITE.tc` before anything is run; it names the line and what is wrong.
+Comment generously, for a reader new to testing (docs/suites.md, Comments): a block at the top saying what the
+suite tests; above every `test`, why it is there and what a failure would point to on the board; beside every
+`check`, where its limit comes from; above steps that are not obvious, what they do. Plain words, no jargon.
+
+`testcraft check SUITE.tc` before anything is run; it names the line and what is wrong, then hints at missing
+descriptions and limit sources: fix those too.
+
+**Design as an outsider.** Tests designed by whoever wrote the firmware check what the code does, not what the
+board must do, and share its blind spots. If you have written or read the firmware in this session, do not
+design the tests yourself: start a fresh agent (a subagent) and give it only the requirements, the datasheets,
+the schematic and `testcraft keywords` (what the jig can do), never the firmware source. It writes the tests and
+limits; you check the suite with `testcraft check` and show it to the user. Record it in the suite:
+`designed-by  independent agent` (or the person) and a `requirements` line for each source. A test that needs
+the code to be understood (an internal register, a log line) is fine, but say so in its comment.
 
 When the user asks for tests (the TestCraft view has a button that asks you), read the suite, the board, its
-firmware and libraries, and propose the missing tests: what each asks, its limit and where the limit comes from,
+firmware and libraries, and propose the missing tests (designed as an outsider, above): what each asks, its limit and where the limit comes from,
 its stage. Explain testing words when you use them; the user may be new to them. Write nothing into the suite
 before the user says yes.
 

@@ -13,11 +13,37 @@ Lines that start at the left edge.
 | `suite  NAME` | The suite's name in the pages. |
 | `tests  APP` | **Required.** The application under test, the key of every unit's history. A unit passed for `sensor-node` has not been tested for `sensor-gate`, even on the same board: different firmware tests different parts. |
 | `board  NAME` | The board the suite runs on. |
+| `designed-by  WHO` | Who designed the tests: best someone other than the firmware's author, such as a fresh agent that never saw the code. Shown in the pages and kept in the history. |
+| `requirements  WHAT` | What the tests were designed from: a requirement document, a datasheet section, the spec. One line each; several lines add up. |
 | `option  NAME  [description]` | Something fitted on some units only (a sensor, a variant). Given at run time with `--option NAME`. |
 | `input  NAME..` | Values the run must be given with `--set NAME=VALUE`: the firmware flashed, the serial to write. They become `${NAME}`. |
 | `library  NAME  COMMAND` | A keyword library: the command that starts it, in the suite's folder. Its keywords are `NAME.keyword`. |
 | `setup`, `teardown` | The steps under them run before the first test and after the last. A failed setup fails every test; teardown always runs. |
 | `test  NAME  [tags..]  when OPTION` | A test. Tags in brackets; `ci`, `production` and `burn-in` are stages. `when OPTION` runs it only when the option is fitted. |
+
+## Comments
+
+A suite is read by people who did not write it: the operator at the jig, the next developer, the auditor. Its
+comments are part of it and appear in the TestCraft view, report.html, log.html and `testcraft show --json`.
+
+| Where the comment is | What it describes |
+|---|---|
+| The block at the top of the file, before the first setting | The suite: what it tests, on what, how to run it. |
+| The block just above `test` (no blank line between), and indented comments just under it | The test: why it is there, what a failure tells about the board. |
+| An indented comment above a step, or a comment at the end of the step's line | The step. On a `check` line: where the limit comes from. |
+
+A comment starts with `#`; at the end of a line it needs two spaces (or a tab) before it, like any cell. A blank
+line ends a comment block, so a comment that belongs to nothing can be kept apart.
+
+```
+# Is the power right? A wrong voltage points to the regulator or a solder fault.
+test  Supply  [commit production]
+    ${vdd} =       jig.voltage    TP3            # TP3 is the 3.3 V rail
+    check          ${vdd}     3.20 .. 3.40 V     # regulator datasheet 6.1: 3.3 V ±3 %
+```
+
+`testcraft check` gives hints (not errors) for a suite without a description, a test without one, a check whose
+limit has no source and a suite that does not say who designed it from what.
 
 ## Steps
 

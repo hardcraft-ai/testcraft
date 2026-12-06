@@ -303,7 +303,12 @@ fn cmd_check(a: &Args) -> Result<i32, String> {
     for p in &a.pos[1..] {
         let text = std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?;
         match Suite::parse(&text) {
-            Ok(s) if !json => println!("{p}: {} tests for {}, ok", s.tests.len(), s.tests_app),
+            Ok(s) if !json => {
+                println!("{p}: {} tests for {}, ok", s.tests.len(), s.tests_app);
+                for h in hints(&s) {
+                    println!("{p}:{}: hint: {}", if h.0 > 0 { h.0.to_string() } else { "-".into() }, h.1);
+                }
+            }
             Ok(_) => {}
             Err(errs) => {
                 bad += 1;
@@ -330,6 +335,29 @@ fn cmd_check(a: &Args) -> Result<i32, String> {
         println!("{}", Json::Arr(problems).pretty());
     }
     Ok(bad)
+}
+
+/// What would make the suite easier to trust and read; not mistakes.
+fn hints(s: &Suite) -> Vec<(usize, String)> {
+    let mut h = vec![];
+    if s.doc.is_empty() {
+        h.push((1, "no description: say at the top, in a comment, what the suite tests and why".into()));
+    }
+    if s.designed_by.is_none() {
+        h.push((0, "who designed the tests is not recorded (designed-by): best someone other than the firmware's author".into()));
+    }
+    if s.requirements.is_empty() {
+        h.push((0, "what the tests were designed from is not recorded (requirements): a datasheet, the spec".into()));
+    }
+    for t in &s.tests {
+        if t.doc.is_empty() {
+            h.push((t.line, format!("\"{}\" has no description: why is it there, what does a failure tell?", t.name)));
+        }
+        for st in t.steps.iter().filter(|st| st.keyword == "check" && st.note.is_none()) {
+            h.push((st.line, "the limit's source is not given: a comment saying where it comes from".into()));
+        }
+    }
+    h
 }
 
 const BRIDGE: &str = include_str!("bridge.py");

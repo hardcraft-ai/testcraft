@@ -79,7 +79,7 @@ pub fn record(r: &RunResult, out: Option<&Path>) -> Json {
         .collect();
     j.set("tests", Json::Arr(tests));
     if let Json::Obj(v) = &mut j {
-        v.retain(|(k, _)| k != "setup" && k != "teardown");
+        v.retain(|(k, _)| k != "setup" && k != "teardown" && k != "doc");
     }
     if let Some(o) = out {
         j.set("output", Json::str(o.display().to_string()));

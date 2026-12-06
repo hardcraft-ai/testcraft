@@ -2,7 +2,7 @@
   "name": "testcraft",
   "displayName": "TestCraft",
   "description": "Tests of real boards beside your code and your AI: run a test from its line, see every measured value against its limit right there, the report and the log in tabs of their own, and runs your AI makes in the terminal shown the same way. Make testing fun again.",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "publisher": "hardcraft",
   "license": "Apache-2.0",
   "repository": {

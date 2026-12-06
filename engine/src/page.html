@@ -45,6 +45,9 @@
   .msg.FAILm { color: var(--fail); }
   .lg { grid-column: 2 / 5; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--dim); white-space: pre-wrap; }
   .dim { color: var(--dim); }
+  .doc { white-space: pre-wrap; margin: 4px 0 10px; padding: 8px 12px; border-left: 3px solid #8ab; background: #f6f9fb; color: #234; max-width: 60em; }
+  .note { grid-column: 2 / 5; white-space: pre-wrap; color: #4a6a7a; font-style: italic; }
+  .why { white-space: pre-wrap; color: #4a6a7a; font-size: 12px; }
   .toolbar { margin: 6px 0 4px; }
   .toolbar button { font: inherit; font-size: 13px; margin-right: 6px; }
 </style>
@@ -107,7 +110,11 @@ if (R.options.length) row("Options", R.options.join(", "));
 row("Start", local(R.start));
 row("Elapsed", dur(R.ms));
 row("Suite", `${R.source} (${R.suite_hash})`);
-app.append(el("h2", { text: "Summary" }), info);
+if (R.designed_by) row("Designed by", R.designed_by + (R.requirements && R.requirements.length ? ", from " + R.requirements.join("; ") : ""));
+else if (R.requirements && R.requirements.length) row("Designed from", R.requirements.join("; "));
+app.append(el("h2", { text: "Summary" }));
+if (R.doc) app.append(el("div", { class: "doc", text: R.doc }));
+app.append(info);
 
 // Statistics
 const stat = el("table", {}, el("tr", {}, ...["Statistics", "Total", "Pass", "Fail", "Skip", "Elapsed", "Pass / Fail / Skip"].map(h => el("th", { text: h }))));
@@ -130,10 +137,11 @@ collect("setup", R.setup);
 R.tests.forEach(t => collect(t.name, t.steps));
 collect("teardown", R.teardown);
 if (checks.length) {
-  const m = el("table", {}, el("tr", {}, ...["Test", "Measurement", "Value", "Limit", "Verdict", "Reason"].map(h => el("th", { text: h }))));
+  const m = el("table", {}, el("tr", {}, ...["Test", "Measurement", "Value", "Limit", "Verdict", "Reason", "Why this limit"].map(h => el("th", { text: h }))));
   for (const [where, s] of checks)
     m.append(el("tr", {}, el("td", { text: where }), el("td", { class: "val", text: s.check.name || "" }), el("td", { class: "val", text: s.check.value + (s.check.unit && !/[a-z%°]/i.test(s.check.value) ? " " + s.check.unit : "") }),
-      el("td", { class: "val", text: s.check.limit }), statusCell(s.status), el("td", { text: s.message || "" })));
+      el("td", { class: "val", text: s.check.limit }), statusCell(s.status), el("td", { text: s.message || "" }),
+      el("td", { class: "why", text: s.note || "" })));
   app.append(el("h2", { text: "Measurements" }), m);
 }
 
@@ -142,7 +150,9 @@ function stepRow(s) {
   if (s.assign) kw.append(el("span", { class: "dim", text: "${" + s.assign + "} = " }));
   kw.append(s.keyword);
   for (const a of s.args) kw.append("  ", el("span", { class: "a", text: a }));
-  const d = el("div", { class: "st" }, el("span", { class: s.status, text: s.status }), kw,
+  const d = el("div", { class: "st" });
+  if (s.note) d.append(el("span", {}), el("div", { class: "note", text: s.note }));
+  d.append(el("span", { class: s.status, text: s.status }), kw,
     el("span", { class: "val", text: s.value != null ? "→ " + s.value : "" }), el("span", { class: "n dim", text: dur(s.ms) }));
   if (s.message) d.append(el("div", { class: "msg" + (s.status === "FAIL" ? " FAILm" : ""), text: s.message }));
   if (s.log && s.log.length) d.append(el("div", { class: "lg", text: s.log.join("\n") }));
@@ -157,12 +167,13 @@ function stepRow(s) {
   }
   return d;
 }
-function block(title, status, ms, steps, open, extra) {
+function block(title, status, ms, steps, open, extra, doc) {
   const det = el("details", { class: status + "-b" });
   if (open) det.open = true;
   det.append(el("summary", {}, el("span", { class: status, text: status }), "  ", el("b", { text: title }), "  ",
     el("span", { class: "dim", text: dur(ms) }), extra || null));
   const body = el("div", {});
+  if (doc) body.append(el("div", { class: "doc", text: doc }));
   if (!steps.length) body.append(el("div", { class: "dim", text: "no steps" }));
   steps.forEach(s => body.append(stepRow(s)));
   det.append(body);
@@ -174,7 +185,8 @@ const stepsMs = st => st.reduce((a, s) => a + s.ms, 0);
 if (KIND === "report") {
   const d = el("table", {}, el("tr", {}, ...["Name", "Tags", "Status", "Message", "Elapsed"].map(h => el("th", { text: h }))));
   for (const t of R.tests)
-    d.append(el("tr", {}, el("td", {}, el("a", { href: "log.html#" + encodeURIComponent(t.name), text: t.name })),
+    d.append(el("tr", {}, el("td", {}, el("a", { href: "log.html#" + encodeURIComponent(t.name), text: t.name }),
+        t.doc ? el("div", { class: "why", text: t.doc }) : null),
       el("td", {}, ...t.tags.map(x => el("span", { class: "tag", text: x }))), statusCell(t.status),
       el("td", { text: t.message }), el("td", { class: "n", text: dur(t.ms) })));
   app.append(el("h2", { text: "Test details" }), d);
@@ -190,7 +202,7 @@ if (KIND === "report") {
   if (R.setup.length) all.push(block("Setup", stepsStatus(R.setup), stepsMs(R.setup), R.setup, stepsStatus(R.setup) === "FAIL"));
   for (const t of R.tests) {
     const b = block(t.name, t.status, t.ms, t.steps, t.status === "FAIL",
-      el("span", {}, "  ", ...t.tags.map(x => el("span", { class: "tag", text: x })), t.message ? el("span", { class: t.status === "FAIL" ? "FAIL" : "dim", text: "  " + t.message }) : null));
+      el("span", {}, "  ", ...t.tags.map(x => el("span", { class: "tag", text: x })), t.message ? el("span", { class: t.status === "FAIL" ? "FAIL" : "dim", text: "  " + t.message }) : null), t.doc);
     b.id = t.name;
     all.push(b);
   }

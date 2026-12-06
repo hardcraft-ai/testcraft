@@ -24,6 +24,8 @@ pub struct Step {
     pub keyword: String,
     pub args: Vec<String>,
     pub line: usize,
+    /// What the step is for, in words: the comment above it or at the end of its line.
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -34,14 +36,22 @@ pub struct Case {
     pub when: Option<String>,
     pub steps: Vec<Step>,
     pub line: usize,
+    /// Why the test is there and what it tells about the board: the comments just above `test` and just under it.
+    pub doc: String,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Suite {
     pub name: String,
+    /// What the suite is about: the comments at the top of the file.
+    pub doc: String,
     /// What the suite tests: the application on the board. A unit passed for one has not been tested for another.
     pub tests_app: String,
     pub board: Option<String>,
+    /// Who designed the tests, e.g. "independent agent" or a name: not the one who wrote the firmware.
+    pub designed_by: Option<String>,
+    /// What the tests were designed from: requirements, datasheets, the spec; not the code under test.
+    pub requirements: Vec<String>,
     pub options: Vec<(String, String)>,
     /// Inputs the run must be given (`--set NAME=VALUE`): the firmware flashed, the serial written.
     pub inputs: Vec<String>,
@@ -118,25 +128,60 @@ impl Suite {
         let mut s = Suite { hash: crate::fnv64(text.as_bytes()), ..Default::default() };
         let mut errs = Vec::new();
         let mut block = Block::None;
+        // Comments are part of the suite: a block at the top describes the suite, a block just above `test` (or
+        // just under it) the test, a comment above a step or at the end of its line the step.
+        let mut above: Vec<String> = vec![];
+        let mut step_note: Vec<String> = vec![];
+        let mut settings_seen = false;
+        let text_of = |l: &str| l.trim().trim_start_matches('#').trim().to_string();
         for (n, raw) in text.lines().enumerate() {
             let line = n + 1;
             let trimmed = raw.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
+            let indented = raw.starts_with(' ') || raw.starts_with('\t');
+            if trimmed.is_empty() {
+                if !settings_seen && s.doc.is_empty() && !above.is_empty() {
+                    s.doc = above.join("\n");
+                }
+                above.clear();
+                step_note.clear();
                 continue;
             }
-            let indented = raw.starts_with(' ') || raw.starts_with('\t');
-            let c: Vec<String> = cells(raw).into_iter().take_while(|c| !c.starts_with('#')).collect();
+            if trimmed.starts_with('#') {
+                if indented {
+                    match (&block, s.tests.last_mut()) {
+                        (Block::Test, Some(t)) if t.steps.is_empty() && step_note.is_empty() => {
+                            if !t.doc.is_empty() {
+                                t.doc.push('\n');
+                            }
+                            t.doc.push_str(&text_of(trimmed));
+                        }
+                        _ => step_note.push(text_of(trimmed)),
+                    }
+                } else {
+                    above.push(text_of(trimmed));
+                }
+                continue;
+            }
+            let all = cells(raw);
+            let c: Vec<String> = all.iter().take_while(|c| !c.starts_with('#')).cloned().collect();
+            let trailing: Vec<String> = all.iter().skip_while(|c| !c.starts_with('#')).cloned().collect();
+            let trailing = if trailing.is_empty() { None } else { Some(text_of(&trailing.join("  "))) };
             if c.is_empty() {
                 continue;
             }
             if indented {
-                let step = match parse_step(&c, line) {
+                let mut step = match parse_step(&c, line) {
                     Ok(st) => st,
                     Err(e) => {
                         errs.push(format!("line {line}: {e}"));
                         continue;
                     }
                 };
+                let mut note = std::mem::take(&mut step_note);
+                note.extend(trailing);
+                if !note.is_empty() {
+                    step.note = Some(note.join("\n"));
+                }
                 match block {
                     Block::Setup => s.setup.push(step),
                     Block::Teardown => s.teardown.push(step),
@@ -145,11 +190,19 @@ impl Suite {
                 }
                 continue;
             }
+            let doc_above = std::mem::take(&mut above);
+            if !settings_seen && c[0] != "test" && s.doc.is_empty() && !doc_above.is_empty() {
+                s.doc = doc_above.join("\n");
+            }
+            settings_seen = true;
+            step_note.clear();
             let rest = &c[1..];
             match c[0].as_str() {
                 "suite" => s.name = rest.join(" "),
                 "tests" => s.tests_app = rest.first().cloned().unwrap_or_default(),
                 "board" => s.board = rest.first().cloned(),
+                "designed-by" => s.designed_by = Some(rest.join(" ")),
+                "requirements" => s.requirements.push(rest.join(" ")),
                 "option" => match rest.first() {
                     Some(id) if name_ok(id) => {
                         s.options.push((id.clone(), rest.get(1).cloned().unwrap_or_else(|| id.clone())))
@@ -176,7 +229,9 @@ impl Suite {
                         errs.push(format!("line {line}: test NAME"));
                         continue;
                     };
-                    let mut case = Case { name: name.clone(), tags: vec![], when: None, steps: vec![], line };
+                    let mut doc = doc_above;
+                    doc.extend(trailing.clone());
+                    let mut case = Case { name: name.clone(), tags: vec![], when: None, steps: vec![], line, doc: doc.join("\n") };
                     for cell in &rest[1..] {
                         if let Some(t) = cell.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
                             case.tags.extend(t.split_whitespace().map(String::from));
@@ -271,6 +326,9 @@ fn step_json(st: &Step) -> crate::json::Json {
     if let Some(a) = &st.assign {
         j.set("assign", Json::str(a.as_str()));
     }
+    if let Some(n) = &st.note {
+        j.set("note", Json::str(n.as_str()));
+    }
     if st.keyword == "check" && st.args.len() >= 2 {
         let words: Vec<&str> = st.args[1..].iter().flat_map(|a| a.split_whitespace()).collect();
         if let Ok((lim, unit)) = Limit::parse(&words) {
@@ -304,6 +362,9 @@ impl Suite {
         };
         Json::obj(vec![
             ("suite", Json::str(self.name.as_str())),
+            ("doc", Json::str(self.doc.as_str())),
+            ("designed_by", self.designed_by.as_ref().map(|d| Json::str(d.as_str())).unwrap_or(Json::Null)),
+            ("requirements", Json::Arr(self.requirements.iter().map(|r| Json::str(r.as_str())).collect())),
             ("tests_app", Json::str(self.tests_app.as_str())),
             ("board", self.board.as_ref().map(|b| Json::str(b.as_str())).unwrap_or(Json::Null)),
             ("hash", Json::str(self.hash.as_str())),
@@ -319,6 +380,7 @@ impl Suite {
                         .map(|t| {
                             Json::obj(vec![
                                 ("name", Json::str(t.name.as_str())),
+                                ("doc", Json::str(t.doc.as_str())),
                                 ("tags", Json::Arr(t.tags.iter().map(|x| Json::str(x.as_str())).collect())),
                                 ("when", t.when.as_ref().map(|w| Json::str(w.as_str())).unwrap_or(Json::Null)),
                                 ("line", Json::Num(t.line as f64)),
@@ -352,7 +414,7 @@ fn parse_step(c: &[String], line: usize) -> Result<Step, String> {
     let Some(keyword) = c.get(i) else {
         return Err("a keyword is missing after the variable".into());
     };
-    Ok(Step { assign, keyword: keyword.clone(), args: c[i + 1..].to_vec(), line })
+    Ok(Step { assign, keyword: keyword.clone(), args: c[i + 1..].to_vec(), line, note: None })
 }
 
 #[cfg(test)]
@@ -378,10 +440,19 @@ mod tests {
         assert!(Suite::runs_in(&s.tests[0], "ci"));
         assert!(Suite::runs_in(&s.tests[0], "nightly"), "a ci (commit) test runs in every later CI stage");
         assert!(!Suite::runs_in(&s.tests[1], "ci"));
-        let nightly = Case { name: "n".into(), tags: vec!["nightly".into()], when: None, steps: vec![], line: 1 };
+        let nightly = Case { name: "n".into(), tags: vec!["nightly".into()], when: None, steps: vec![], line: 1, doc: String::new() };
         assert!(!Suite::runs_in(&nightly, "merge"));
         assert!(Suite::runs_in(&nightly, "nightly") && Suite::runs_in(&nightly, "release"));
         assert!(!Suite::runs_in(&nightly, "production"));
+    }
+
+    #[test]
+    fn comments_belong_to_what_they_describe() {
+        let s = Suite::parse("# The board's power.\n# Two lines.\n\nsuite  Power\ntests  p\n\n# Why the supply matters.\ntest  Supply\n    # under the header\n    # what the jig reads\n    ${v} =  set  3.3\n    check  ${v}  3.0 .. 3.6 V   # datasheet 6.1\n").unwrap();
+        assert_eq!(s.doc, "The board's power.\nTwo lines.");
+        assert_eq!(s.tests[0].doc, "Why the supply matters.\nunder the header\nwhat the jig reads");
+        assert_eq!(s.tests[0].steps[0].note, None);
+        assert_eq!(s.tests[0].steps[1].note.as_deref(), Some("datasheet 6.1"));
     }
 
     #[test]

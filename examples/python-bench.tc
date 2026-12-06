@@ -1,23 +1,38 @@
-# A Python class as a keyword library through the bridge: keywords by their Python names, values as JSON.
+# How a library written in Python plugs into TestCraft, through the bridge.
+#
+# bench.py holds a small Python class, Bench. "testcraft py bench:Bench 3.3" starts it with 3.3 as its
+# first argument, and every method of the class becomes a keyword under the same name: bench.supply calls
+# Bench.supply(). What a method returns comes back as a value; a dictionary can be read field by field.
+#
+# How to run it:
 #   testcraft run python-bench.tc
 
-suite     Python bench
-tests     python-bench
-library   bench     testcraft py bench:Bench 3.3
+suite         Python bench
+tests         python-bench
+
+# A made-up bench, so the tests were written against what bench.py promises to return.
+designed-by   example (TestCraft's own)
+requirements  bench.py: the values a healthy bench returns
+
+library       bench     testcraft py bench:Bench 3.3
 
 setup
+    # Every result of the run belongs to the board on the bench: ask it for its unique id first.
     ${uid} =       bench.unit_id
     unit           ${uid}
 
+# The bench was started at 3.3 V; the value it reads back must be close to that.
 test  Supply
     ${v} =         bench.supply
-    check          ${v}     3.25 .. 3.35 V
+    check          ${v}     3.25 .. 3.35 V           # 3.3 V set, ±50 mV for the meter
 
+# One call returns several values as a dictionary; ${s.name} picks one field of it.
 test  Status fields
     ${s} =         bench.status
-    check          ${s.stack_free}    >= 512 B
-    check          ${s.vdda_mv}       3200 .. 3400 mV
+    check          ${s.stack_free}    >= 512 B       # below 512 bytes free the firmware may overflow its stack
+    check          ${s.vdda_mv}       3200 .. 3400 mV   # the analog supply as the chip itself measures it
 
+# Arguments are passed as they are written: 0x... is read as a number, so the address reaches Python as an int.
 test  Memory word by address
-    ${w} =         bench.read_memory    0x1FFFF7AC
-    check          ${w}     == 3473430
+    ${w} =         bench.read_memory    0x1FFFF7AC   # where the chip keeps its factory data
+    check          ${w}     == 3473430               # the word bench.py has at that address

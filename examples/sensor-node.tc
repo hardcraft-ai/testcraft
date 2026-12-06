@@ -1,37 +1,65 @@
-# The production and CI test of a made-up sensor node, run on a made-up jig (fake-jig.py).
+# The sensor node's test: in CI after every firmware change, and on the jig for every board we make.
+#
+# The node is a small battery board: a microcontroller, a radio and a temperature sensor (fitted on some
+# boards only). The jig powers the board through a current meter, flashes it, and listens to its radio.
+# Here the jig is made up (fake-jig.py), so the suite runs on any computer.
+#
+# How to run it:
 #   testcraft run sensor-node.tc --set firmware=node-1.4.0
 #   testcraft run sensor-node.tc --stage production --option temp --set firmware=node-1.4.0 --station jig-1
 
-suite     Sensor node
-tests     sensor-node
-board     sensor-node-b
-option    temp      Temperature sensor fitted
-input     firmware
-library   jig       python3 fake-jig.py
+suite         Sensor node
+tests         sensor-node
+board         sensor-node-b
+
+# The tests were designed from what the board must do, not from the firmware's code: someone who did not
+# write the firmware reads the requirements and decides what to measure and what counts as good.
+designed-by   independent agent (not the firmware's author)
+requirements  sensor-node requirements, rev B (power budget, radio range)
+requirements  regulator datasheet, section 6 (output voltage)
+
+# Some boards are built without the temperature sensor; the operator ticks it when it is fitted.
+option        temp      Temperature sensor fitted
+
+# The firmware version the operator (or CI) flashed: the first test checks the board really runs it.
+input         firmware
+
+# The jig is driven by a small Python program; every "jig.something" below is one of its keywords.
+library       jig       python3 fake-jig.py
 
 setup
+    # Power the board from the jig, read its unique id and flash the firmware under test.
     jig.power      on
     ${uid} =       jig.uid
+    # From here on the results belong to this one board, so its history can be followed.
     unit           ${uid}
     jig.flash      ${firmware}
 
+# Does the board run the firmware we just flashed? If not, every other result is about the wrong
+# program, so this one comes first.
 test  Firmware answers  [ci production]
     ${fw} =        jig.hello
-    check          ${fw}      == ${firmware}
+    check          ${fw}      == ${firmware}     # the version the board reports must be the one flashed
 
+# Is the power right? A wrong voltage points to the regulator or a solder fault; too much current
+# to a short, a wrong part, or firmware that never lets the board sleep.
 test  Supply  [ci production]
-    ${vdd} =       jig.voltage    TP3
-    check          ${vdd}     3.20 .. 3.40 V
+    ${vdd} =       jig.voltage    TP3            # TP3 is the 3.3 V rail, after the regulator
+    check          ${vdd}     3.20 .. 3.40 V     # regulator datasheet 6.1: 3.3 V ±3 %
     ${idd} =       jig.current
-    check          ${idd}     <= 2.5 mA
+    check          ${idd}     <= 2.5 mA          # power budget: 2.5 mA average while awake
 
+# Can the board be heard? The jig asks for 20 frames and counts how many the gateway receives.
+# A poor result means a bad antenna joint, a wrong matching part or a detuned crystal.
 test  Radio reaches the gateway  [production]
     ${heard} =     jig.radio-frames    20
-    check          ${heard}   >= 80 %
+    check          ${heard}   >= 80 %            # requirements: 80 % of frames at the jig's distance
 
+# Is the temperature sensor alive and sensible? Run only on boards that have the sensor fitted.
 test  Temperature sensor  [production]  when temp
     ${t} =         jig.temperature
-    check          ${t}       15 .. 35 °C
+    check          ${t}       15 .. 35 °C        # the jig stands indoors: room temperature, with slack
 
 teardown
+    # Always switch the board off, also when a test failed, so it can be taken off the jig safely.
     jig.power      off
