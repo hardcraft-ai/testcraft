@@ -21,9 +21,11 @@ Running a suite
       Exit code: the number of failed tests (at most 250), 251 when the suite cannot be run.
       --json: the verdict, the failures with their lines and the paths of the pages as JSON on stdout.
       --events: each step and test as a JSON line on stderr as it ends, for a view that follows the run.
-  testcraft check SUITE.tc.. [--json]    read the suites and say what is wrong (file:line: what), nothing is run
+  testcraft check SUITE.tc.. [--json] [--strict]
+      read the suites and say what is wrong (file:line: what), nothing is run; hints at what would make them easier
+      to trust. --strict: what production and release runs require (no poc, designer, requirements, descriptions).
   testcraft import OUTPUT.xml.. [--tests APP] [--stage S] [--unit ID | --unit-var NAME] [--station NAME]
-                [--set NAME=VALUE].. [--out DIR] [--org ORG] [--no-history]
+                [--set NAME=VALUE].. [--designed-by WHO] [--requirements WHAT].. [--out DIR] [--org ORG] [--no-history]
       Robot Framework runs into the history and the TestCraft pages (report.html, log.html beside each
       output.xml, or in DIR); output.xml.gz is read through gzip. --unit-var: the variable whose logged value is the unit's id.
   testcraft show SUITE.tc [--json]       the suite's tests, steps and limits (what an editor's view is drawn from)
@@ -259,6 +261,8 @@ fn cmd_import(a: &Args) -> Result<i32, String> {
         unit: a.one("unit").map(String::from),
         unit_var: a.one("unit-var").map(String::from),
         inputs,
+        designed_by: a.one("designed-by").map(String::from),
+        requirements: a.all("requirements"),
     };
     let org = if a.flag("no-history") { None } else { a.org().ok() };
     let several = a.pos.len() > 2;

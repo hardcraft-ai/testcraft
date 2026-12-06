@@ -52,6 +52,14 @@ test  Supply  [commit production]
    outsider from the requirements (`designed-by`, `requirements`); the POC tests may show what is worth measuring,
    but the limits come from the requirements. Every test says why it is there and every check where its limit
    comes from.
+   When there are no requirements and no one to design the tests again, which is the customer's choice, the
+   tests stay as they are and the suite says so plainly; that is enough for production:
+   ```
+   designed-by   the firmware's developers, from the code
+   requirements  none defined for the tests (the customer's choice, 2026-12)
+   ```
+   The pages and the history then show every result for what it is. `testcraft import` takes the same with
+   `--designed-by` and `--requirements` for Robot Framework runs.
 3. **Later revisions.** A changed limit or test is a new revision; old runs keep the revision they ran.
 
 `testcraft check --strict` checks what production and release runs require: no `poc`, a designer and requirements,

@@ -19,7 +19,9 @@ developed and on the jig when it is built.
 - **Designed by an outsider.** The one who wrote the firmware, person or AI, does not design its tests: a fresh
   agent that sees only the requirements, datasheets and the jig's keywords does. The suite says who designed it
   and from what (`designed-by`, `requirements`), and the pages and history keep it. Except a proof of concept
-  (`poc`): developed and tested fast from the code, marked as such, never counted as a unit's pass. From POC to production: `revision`, `check --strict`, and production and release runs refuse a suite
+  (`poc`): developed and tested fast from the code, marked as such, never counted as a unit's pass. When a
+  customer chooses no requirements and no outsider, that is their call: the suite says so, and the source of the
+  tests is always on record. From POC to production: `revision`, `check --strict`, and production and release runs refuse a suite
 that is a POC or lacks a designer, requirements, descriptions or limit sources.
 - **Written for the next reader.** Comments are part of the suite: what it tests, why each test is there, where
   each limit comes from; shown in the view, the pages and to the AI.

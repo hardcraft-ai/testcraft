@@ -16,6 +16,9 @@ pub struct Import {
     /// A variable whose logged value is the unit's id (`${uid} = 0x…` in a keyword's messages).
     pub unit_var: Option<String>,
     pub inputs: Vec<(String, String)>,
+    /// Who designed the tests and from what, as a TestCraft suite says it (`designed-by`, `requirements`).
+    pub designed_by: Option<String>,
+    pub requirements: Vec<String>,
 }
 
 fn status(n: &Node) -> (Status, String, String, u64) {
@@ -205,8 +208,8 @@ pub fn import(text: &str, path: &str, opt: &Import) -> Result<RunResult, String>
     Ok(RunResult {
         suite: name.clone(),
         doc: top.child("doc").map(|d| d.text.clone()).unwrap_or_default(),
-        designed_by: None,
-        requirements: vec![],
+        designed_by: opt.designed_by.clone(),
+        requirements: opt.requirements.clone(),
         poc: None,
         revision: None,
         tests_app: opt.tests_app.clone().unwrap_or_else(|| slug(&name)),
@@ -252,7 +255,7 @@ mod tests {
 
     #[test]
     fn takes_a_robot_run() {
-        let opt = Import { tests_app: None, stage: "ci".into(), station: None, unit: None, unit_var: Some("uid".into()), inputs: vec![] };
+        let opt = Import { tests_app: None, stage: "ci".into(), station: None, unit: None, unit_var: Some("uid".into()), inputs: vec![], designed_by: None, requirements: vec![] };
         let r = import(OUT, "output.xml", &opt).unwrap();
         assert_eq!(r.tests_app, "board-health");
         assert_eq!(r.unit.as_deref(), Some("0x2C00AB"));

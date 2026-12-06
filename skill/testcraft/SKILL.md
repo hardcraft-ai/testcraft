@@ -55,6 +55,11 @@ tests may hint at what to measure, the limits come from the requirements, strict
 `testcraft check --strict SUITE.tc`: it must pass before `--stage production` runs. A changed test or limit later
 is the next revision.
 
+**When there are no requirements.** Often there is no time or money for an outsider, and no requirements for the
+tests: the customer decides, not you. Then keep the tests, recommend once and do not press, and record the truth:
+`designed-by  the firmware's developers, from the code` and `requirements  none defined (the customer's choice)`,
+for imported Robot Framework runs `--designed-by` and `--requirements`. The source of the tests is always said.
+
 When the user asks for tests (the TestCraft view has a button that asks you), read the suite, the board, its
 firmware and libraries, and propose the missing tests (designed as an outsider, above): what each asks, its limit and where the limit comes from,
 its stage. Explain testing words when you use them; the user may be new to them. Write nothing into the suite
