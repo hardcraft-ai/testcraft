@@ -150,14 +150,45 @@ impl<'a> Runner<'a> {
                 return Ok(out);
             };
             let name = &rest[i + 2..i + j];
-            match self.vars.get(name) {
-                Some(v) => out.push_str(v),
-                None => return Err(format!("no variable ${{{name}}}")),
-            }
+            out.push_str(&self.lookup(name)?);
             rest = &rest[i + j + 1..];
         }
         out.push_str(rest);
         Ok(out)
+    }
+
+    /// `${name}`, or a part of a JSON value by its path: `${reply.vdd}`, `${frames.0.data}`.
+    fn lookup(&self, name: &str) -> Result<String, String> {
+        if let Some(v) = self.vars.get(name) {
+            return Ok(v.clone());
+        }
+        let mut parts = name.split('.');
+        let first = parts.next().unwrap_or("");
+        let Some(v) = self.vars.get(first) else {
+            return Err(format!("no variable ${{{first}}}"));
+        };
+        let mut j = Json::parse(v).map_err(|_| format!("${{{name}}}: ${{{first}}} is not JSON: {v}"))?;
+        let mut at = first.to_string();
+        for p in parts {
+            let next = match &j {
+                Json::Arr(a) => p.parse::<usize>().ok().and_then(|i| a.get(i)).cloned(),
+                Json::Obj(_) => j.get(p).cloned(),
+                _ => None,
+            };
+            j = next.ok_or_else(|| {
+                let has: Vec<String> = match &j {
+                    Json::Obj(o) => o.iter().map(|(k, _)| k.clone()).collect(),
+                    Json::Arr(a) => vec![format!("0..{}", a.len().saturating_sub(1))],
+                    _ => vec![],
+                };
+                format!("${{{name}}}: no {p} in ${{{at}}}{}", if has.is_empty() { String::new() } else { format!(" (it has {})", has.join(", ")) })
+            })?;
+            at = format!("{at}.{p}");
+        }
+        Ok(match j {
+            Json::Str(s) => s,
+            other => other.write(),
+        })
     }
 
     fn library(&mut self, name: &str) -> Result<&mut Library, String> {

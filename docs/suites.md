@@ -29,7 +29,8 @@ Indented lines under `setup`, `test` or `teardown`: a keyword and its arguments,
 ```
 
 `${name} =` in front keeps the keyword's value in a variable. `${name}` anywhere in a cell is replaced by its value;
-a variable that has no value fails the step. Variables there always are: the inputs, `${stage}`, `${station}` when
+a variable that has no value fails the step. When the value is JSON, a part of it is reached by its path:
+`${status.stack_free}`, `${frames.0.data}`; a path that is not there fails the step and names what is. Variables there always are: the inputs, `${stage}`, `${station}` when
 given and `${unit}` once it is known.
 
 ## Built-in keywords
@@ -86,6 +87,14 @@ Answer, all fields optional:
 `value` becomes the keyword's value (text as is, anything else as JSON), `log` lines go into the log, and `error`
 fails the step with that text. What the library writes to its standard error is shown in the terminal. A library
 that ends without answering fails the step.
+
+## Python libraries
+
+`testcraft py MODULE[:CLASS] [ARG..]` serves a Python module, or an object of its class made with the ARGs, as a
+library: `library  dut  testcraft py --python .venv/bin/python board:Board http://bench:8095`. Keywords are the
+Python names exactly (`read_memory`); an argument that reads as JSON or as a 0x number is passed as that value,
+`name=value` by name; what the keyword prints goes to the log, an exception fails the step with its type, text and
+the file and line it came from. `describe` lists the keywords with their parameters.
 
 ## What a run leaves
 

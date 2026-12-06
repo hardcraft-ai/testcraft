@@ -25,6 +25,8 @@ case "${1:-build}" in
       echo "a failing unit passed"; exit 1
     fi
     grep -q "2.91 V below 3.2 V" "$O/fail/junit.xml"
+    # A Python class through the bridge, keywords by their Python names, fields by their paths.
+    (cd ../examples && PATH="$(dirname "$T"):$PATH" "$T" run python-bench.tc --no-history --quiet --out "$O/py")
     rm -rf "$O"
     ;;
   *) cargo build --release ;;

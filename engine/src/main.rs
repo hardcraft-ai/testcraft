@@ -24,6 +24,10 @@ Running a suite
       Robot Framework runs into the history and the TestCraft pages (report.html, log.html beside each
       output.xml, or in DIR); output.xml.gz is read through gzip. --unit-var: the variable whose logged value is the unit's id.
   testcraft keywords [SUITE.tc]          the built-in keywords, and the suite's libraries
+  testcraft py [--python PATH] MODULE[:CLASS] [ARG..]
+      a Python module, or an object of its class made with ARGs, as a keyword library: in a suite,
+      library  dut  testcraft py --python .venv/bin/python board:Board http://bench:8095
+      Keywords by their Python names; `describe` lists them. Python: --python, TESTCRAFT_PYTHON or python3.
 
 History (one per organisation in ~/TestCraft/<org>, TESTCRAFT_HOME to move it)
   testcraft init ORG                     a new history
@@ -247,6 +251,25 @@ fn cmd_check(a: &Args) -> Result<i32, String> {
     Ok(bad)
 }
 
+const BRIDGE: &str = include_str!("bridge.py");
+
+fn cmd_py(a: &Args) -> Result<i32, String> {
+    let spec = a.pos.get(1).ok_or("testcraft py MODULE[:CLASS] [ARG..]")?;
+    let py = a
+        .one("python")
+        .map(String::from)
+        .or_else(|| std::env::var("TESTCRAFT_PYTHON").ok().filter(|p| !p.is_empty()))
+        .unwrap_or_else(|| if cfg!(windows) { "python".into() } else { "python3".into() });
+    let st = std::process::Command::new(&py)
+        .arg("-c")
+        .arg(BRIDGE)
+        .arg(spec)
+        .args(&a.pos[2..])
+        .status()
+        .map_err(|e| format!("{py}: {e}"))?;
+    Ok(st.code().unwrap_or(251))
+}
+
 fn cmd_keywords(a: &Args) -> Result<i32, String> {
     println!("Built-in keywords:");
     for (_, _, h) in BUILTIN {
@@ -351,6 +374,7 @@ fn main() {
         Some("check") => cmd_check(&a),
         Some("import") => cmd_import(&a),
         Some("keywords") => cmd_keywords(&a),
+        Some("py") => cmd_py(&a),
         Some("runs") => cmd_runs(&a),
         Some("unit") => cmd_unit(&a),
         Some("init") => a.pos.get(1).ok_or("testcraft init ORG".to_string()).and_then(|o| {
