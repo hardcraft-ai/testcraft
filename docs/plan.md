@@ -86,6 +86,10 @@ missing. `poc` for a proof of concept: tests from the code, no hints about the d
 unit's pass. The view's "Ask AI for tests" hands the design to a fresh agent without the firmware source; "Ask AI to
 describe it" writes a test's comments.
 
+Also in 0.0.3: `record NAME VALUE` (facts learned during the run, such as an instrument's version, kept with
+it); `repeat N` (a test written once, run as NAME 1 .. N); release binaries for Linux (x86_64, aarch64, static)
+and macOS on a version tag, so CI hosts and jigs take a pinned version without Rust.
+
 ## Done (0.0.2)
 
 `testcraft import output.xml`: Robot Framework runs into the history and the TestCraft pages, nested keywords,
