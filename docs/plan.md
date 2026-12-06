@@ -18,6 +18,23 @@ developed and on the jig when it is built.
   drivers and scripts serve alike.
 - **Your data, your database.** Plain files by default; where the history goes after that is the user's choice.
 
+## Lessons from keyword-driven testing
+
+Where writing suites for an existing keyword-driven framework turned into a fight, and the answer here:
+
+- **One kind of variable.** No separate signs for scalars, lists and dictionaries: `${name}` only. A value is text or
+  JSON, and a part of it is reached by its path, `${reply.vdd}`, `${frames.0}`.
+- **A keyword is called by the name its library gives.** No rewriting between `Read Voltage`, `read_voltage` and
+  `readVoltage`, no matching that ignores case or spaces. The library lists its keywords and their arguments, so
+  `testcraft check` finds a misspelt keyword before anything is run.
+- **A clear line between the suite and the library.** The suite says what is tested, in what order, and the limits:
+  data a person reviews. Anything that computes (loops, conditions, parsing, list and dictionary handling) belongs in
+  a library, in a real programming language. If a step needs an `if` or a `for`, it is a keyword.
+- **No collection operations in the suite.** Lists and dictionaries are built and taken apart in the library; the
+  suite only reads a field with its path.
+- **Errors say where.** A wrong suite is told by line and cell before the run; a failed step names the value, the
+  limit and the library's own words.
+
 ## Done (0.0.1)
 
 Suites with settings, setup, tests, teardown, tags and options; variables and inputs; built-in keywords; libraries
