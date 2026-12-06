@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<style>
+  :root { --pass: #2e8b3d; --fail: #c62828; --skip: #8a7a00; --line: #d6d6d6; --dim: #666; --run: #1f5fbf; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1b1b1b; background: #f6f6f4; }
+  main { max-width: 1240px; margin: 0 auto; padding: 18px 20px 60px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  header a { color: inherit; text-decoration: none; }
+  h1 { font-size: 24px; margin: 6px 0 10px; }
+  h2 { font-size: 16px; margin: 28px 0 8px; }
+  .gen, .dim { color: var(--dim); }
+  .gen { font-size: 12px; }
+  table { border-collapse: collapse; width: 100%; background: #fff; }
+  th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+  th { background: #ececec; font-weight: 600; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.t { white-space: nowrap; }
+  .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; word-break: break-all; }
+  .PASS, .ok { color: var(--pass); font-weight: 600; }
+  .FAIL, .bad { color: var(--fail); font-weight: 600; }
+  .SKIP { color: var(--skip); font-weight: 600; }
+  tr.FAILr td:first-child { border-left: 4px solid var(--fail); }
+  tr.PASSr td:first-child { border-left: 4px solid var(--pass); }
+  a { color: #2b55a8; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .card { background: #fff; border: 1px solid var(--line); border-left: 5px solid var(--line); padding: 8px 12px; }
+  .card.busy { border-left-color: var(--run); }
+  .card.free { border-left-color: var(--pass); }
+  .card.offline { border-left-color: #999; color: var(--dim); }
+  .card b { display: block; }
+  .card .what { margin-top: 3px; }
+  .pulse { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--run); margin-right: 6px; animation: p 1.4s infinite; }
+  @keyframes p { 50% { opacity: .25; } }
+  .empty { color: var(--dim); background: #fff; border: 1px dashed var(--line); padding: 8px 12px; }
+  .bar { display: inline-flex; height: 10px; width: 90px; border: 1px solid #999; background: #fff; vertical-align: middle; }
+  .bar i { display: block; height: 100%; }
+  .bar .p { background: var(--pass); } .bar .f { background: var(--fail); } .bar .s { background: #d9c200; }
+  .tools { display: flex; gap: 14px; align-items: center; margin: 4px 0 8px; flex-wrap: wrap; }
+  .tools input[type=search] { font: inherit; padding: 4px 8px; width: 22em; }
+  .v { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; white-space: nowrap; }
+  .v.no { background: #fbe3e3; color: var(--fail); }
+  .verdict { padding: 8px 12px; margin: 4px 0; background: #fff; border: 1px solid var(--line); border-left: 5px solid var(--line); }
+  .verdict.ok { border-left-color: var(--pass); font-weight: 400; color: inherit; }
+  .verdict.bad { border-left-color: var(--fail); font-weight: 400; color: inherit; }
+  .scroll { overflow-x: auto; }
+  form.add { background: #fff; border: 1px solid var(--line); padding: 10px 12px; display: grid; gap: 8px 14px;
+             grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); align-items: end; }
+  form.add label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--dim); }
+  form.add input, form.add select, form.add button { font: inherit; font-size: 14px; padding: 4px 6px; color: #1b1b1b; }
+  form.add .wide { grid-column: 1 / -1; }
+  form.add .row { flex-direction: row; align-items: center; gap: 6px; font-size: 14px; color: inherit; }
+  form.add button { background: var(--run); color: #fff; border: 0; border-radius: 4px; padding: 6px 14px; cursor: pointer; }
+  .kdoc { font-size: 12.5px; color: var(--dim); }
+  .msg { padding: 6px 10px; margin-top: 6px; }
+  .msg.err { background: #fbe3e3; color: var(--fail); }
+  .msg.ok { background: #e3f3e5; color: var(--pass); }
+  button.stop { font: inherit; font-size: 12px; padding: 1px 8px; cursor: pointer; }
+  pre.tail { margin: 6px 0 0; max-height: 16em; overflow: auto; background: #1e1e1e; color: #ddd; padding: 6px 8px; font-size: 11.5px; white-space: pre-wrap; }
+  .rounds { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; letter-spacing: 1px; }
+  .rounds .P { color: var(--pass); } .rounds .F { color: var(--fail); }
+  a.mono { white-space: nowrap; }
+  td.ck { min-width: 16em; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1><a href="#">{{TITLE}}</a></h1><span class="gen" id="gen"></span></header>
+  <div id="app">Loading…</div>
+</main>
+<script>
+"use strict";
+const S = { data: null, now: null, nowSeen: false, filter: "", failed: false };
+const app = document.getElementById("app");
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v; else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return e;
+}
+// A time without its zone (a Robot Framework run) is the station's own clock: read as local, as it was written.
+function when(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return isNaN(d) ? iso : d.toLocaleString(undefined, { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+function ago(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const s = Math.max(0, (Date.now() - d) / 1000);
+  if (s < 90) return Math.round(s) + " s";
+  if (s < 5400) return Math.round(s / 60) + " min";
+  if (s < 172800) return (s / 3600).toFixed(1) + " h";
+  return Math.round(s / 86400) + " d";
+}
+function dur(ms) {
+  if (ms == null) return "";
+  const s = ms / 1000;
+  if (s < 60) return s.toFixed(s < 10 ? 1 : 0) + " s";
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + " min " + Math.round(s - 60 * m) + " s";
+  return Math.floor(m / 60) + " h " + (m % 60) + " min";
+}
+function counts(r) { const c = r.counts || {}; return [c.pass || 0, c.fail || 0, c.skip || 0]; }
+function bar(r) {
+  const [p, f, s] = counts(r), n = p + f + s || 1;
+  return el("span", { class: "bar", title: `${p} passed, ${f} failed, ${s} skipped` },
+    el("i", { class: "p", style: `width:${100 * p / n}%` }), el("i", { class: "f", style: `width:${100 * f / n}%` }),
+    el("i", { class: "s", style: `width:${100 * s / n}%` }));
+}
+function cnt(r) { const [p, f, s] = counts(r); return `${p}/${f}/${s}`; }
+function links(r) {
+  if (!r.page) return el("span", { class: "dim", text: "–" });
+  return el("span", {}, el("a", { href: r.page + "report.html", text: "report" }), " · ", el("a", { href: r.page + "log.html", text: "log" }));
+}
+function unitLink(u) { return u ? el("a", { class: "mono", href: "#unit=" + encodeURIComponent(u), text: u }) : el("span", { class: "dim", text: "–" }); }
+function suiteLink(r) { return el("a", { href: "#suite=" + encodeURIComponent(r.suite), text: r.suite }); }
+function inputsText(r) { return Object.entries(r.inputs || {}).map(([k, v]) => `${k}=${v}`).join("  "); }
+
+// ---- now: what is running and what waits, from now.json (whoever runs the benches writes it) ----
+function drawNow() {
+  const box = document.getElementById("now");
+  if (!box) return;
+  if (S.q) { drawQueue(box); return; }
+  box.replaceChildren();
+  const N = S.now;
+  if (!N) {
+    box.append(el("div", { class: "empty", text: S.nowSeen ? "The live status could not be read just now." : "No live status is published here: runs show up below when they end." }));
+    return;
+  }
+  const benches = N.benches || [];
+  const running = N.running || [];
+  const queue = N.queue || [];
+  if (benches.length) {
+    box.append(el("div", { class: "cards" }, benches.map(b => el("div", { class: "card " + (b.state || "") },
+      el("b", {}, b.state === "busy" ? el("span", { class: "pulse" }) : null, b.name),
+      el("div", { class: "dim", text: b.state === "busy" ? "running" : (b.state || "") }),
+      b.doing ? el("div", { class: "what", text: b.doing }) : null,
+      b.since ? el("div", { class: "dim", text: "for " + ago(b.since) }) : null,
+      b.fixed ? el("div", { class: "dim", text: "fixed: " + b.fixed.join(", ") }) : null))));
+  }
+  box.append(el("h3", { text: "Running now" }));
+  if (!running.length) box.append(el("div", { class: "empty", text: "Nothing is running." }));
+  else box.append(el("table", {}, el("tr", {}, ["What", "Where", "For", "Started by", ""].map(h => el("th", { text: h }))),
+    running.map(r => el("tr", {}, el("td", {}, el("span", { class: "pulse" }), r.what), el("td", { text: r.where || "" }),
+      el("td", { class: "t", text: ago(r.since) }), el("td", { text: r.who || "" }),
+      el("td", {}, r.link ? el("a", { href: r.link, text: "follow" }) : "")))));
+  box.append(el("h3", { text: "Queue" }));
+  if (N.queue == null) box.append(el("div", { class: "empty", text: N.queue_note || "No queue is kept yet: each runner starts when it is free." }));
+  else if (!queue.length) box.append(el("div", { class: "empty", text: "The queue is empty." }));
+  else box.append(el("table", {}, el("tr", {}, ["#", "What", "Needs", "Waiting", "By"].map(h => el("th", { text: h }))),
+    queue.map((q, i) => el("tr", {}, el("td", { class: "n", text: i + 1 }), el("td", { text: q.what }), el("td", { text: (q.needs || []).join(", ") || q.where || "" }),
+      el("td", { class: "t", text: ago(q.since) }), el("td", { text: q.who || "" })))));
+  if (N.updated) box.append(el("div", { class: "gen", text: "Live status " + ago(N.updated) + " old" }));
+}
+
+function runsTable(rows, opts = {}) {
+  const head = ["Started", "", "Suite", "Stage", "Station", "Unit", "Tests", "", "Took", "Pages"];
+  return el("div", { class: "scroll" }, el("table", {}, el("tr", {}, head.map(h => el("th", { text: h }))),
+    rows.map(r => el("tr", { class: r.status + "r", title: inputsText(r) },
+      el("td", { class: "t", text: when(r.start) }),
+      el("td", { class: r.status, text: r.status + (r.poc ? " (POC)" : "") }),
+      el("td", {}, suiteLink(r), r.message ? el("div", { class: "dim", text: r.message.split("\n")[0] }) : null),
+      el("td", { text: r.stage }),
+      el("td", { text: r.station || "" }),
+      el("td", {}, unitLink(r.unit)),
+      el("td", { class: "n", text: cnt(r) }),
+      el("td", {}, bar(r)),
+      el("td", { class: "n", text: dur(r.ms) }),
+      el("td", { class: "t" }, links(r), againFromRun(r) ? [" ", againFromRun(r)] : null)))));
+}
+
+function home() {
+  const D = S.data, runs = D.runs;
+  app.replaceChildren();
+  app.append(el("h2", { text: "Now" }), el("div", { id: "now" }));
+  drawNow();
+
+  // The latest run of each suite at each stage: where things stand.
+  const last = new Map();
+  for (const r of runs) last.set(r.suite + "\u0000" + r.stage, r);
+  const latest = [...last.values()].sort((a, b) => a.suite.localeCompare(b.suite) || a.stage.localeCompare(b.stage));
+  app.append(el("h2", { text: "Where each suite stands" }),
+    el("div", { class: "scroll" }, el("table", {}, el("tr", {}, ["Suite", "Stage", "Latest", "", "When", "Station", "Unit", "Tests", "Pages"].map(h => el("th", { text: h }))),
+      latest.map(r => el("tr", { class: r.status + "r" }, el("td", {}, suiteLink(r)), el("td", { text: r.stage }),
+        el("td", { class: r.status, text: r.status }), el("td", {}, bar(r)), el("td", { class: "t", text: when(r.start) + " (" + ago(r.start) + " ago)" }),
+        el("td", { text: r.station || "" }), el("td", {}, unitLink(r.unit)), el("td", { class: "n", text: cnt(r) }), el("td", { class: "t" }, links(r)))))));
+
+  // Every run, newest first, with a filter on any word of it.
+  const list = el("div");
+  const draw = () => {
+    const words = S.filter.toLowerCase().split(/\s+/).filter(Boolean);
+    const rows = runs.filter(r => (!S.failed || r.status === "FAIL") &&
+      words.every(w => [r.suite, r.stage, r.station, r.unit, r.status, r.tests_app, r.message, inputsText(r)].join(" ").toLowerCase().includes(w)))
+      .slice().reverse();
+    list.replaceChildren(el("div", { class: "dim", text: `${rows.length} run(s)` + (rows.length > 200 ? ", the newest 200 shown" : "") }), runsTable(rows.slice(0, 200)));
+  };
+  app.append(el("h2", { text: "Runs" }),
+    el("div", { class: "tools" },
+      el("input", { type: "search", placeholder: "Filter: suite, unit, station, firmware…", value: S.filter, oninput: e => { S.filter = e.target.value; draw(); } }),
+      el("label", {}, el("input", { type: "checkbox", checked: S.failed, onchange: e => { S.failed = e.target.checked; draw(); } }), " failed only")),
+    list);
+  draw();
+
+  app.append(el("h2", { text: "Units" }));
+  if (!D.units.length) app.append(el("div", { class: "empty", text: "No run has named its unit yet." }));
+  else app.append(el("div", { class: "scroll" }, el("table", {}, el("tr", {}, ["Unit", "Verdict", "Runs", "Last run"].map(h => el("th", { text: h }))),
+    D.units.slice().sort((a, b) => (b.last || "").localeCompare(a.last || "")).map(u => el("tr", {},
+      el("td", {}, unitLink(u.unit)),
+      el("td", {}, u.apps.map(a => el("div", { class: a.ok ? "ok" : "bad", style: "font-weight:400" }, el("b", { text: a.ok ? "✔ " : "✘ " }), a.verdict))),
+      el("td", { class: "n", text: u.runs }), el("td", { class: "t", text: when(u.last) }))))));
+}
+
+// A check's values run after run: a drift shows before it fails.
+function trend(runs) {
+  const cols = runs.filter(r => (r.tests || []).some(t => (t.checks || []).length)).slice(-12);
+  const rowsMap = new Map();
+  cols.forEach((r, i) => (r.tests || []).forEach(t => (t.checks || []).forEach((c, k) => {
+    const name = t.name + " · " + (c.name || "check " + (k + 1));
+    if (!rowsMap.has(name)) rowsMap.set(name, { limit: c.limit, unit: c.unit, v: [] });
+    rowsMap.get(name).v[i] = c;
+    rowsMap.get(name).limit = c.limit;
+  })));
+  if (!rowsMap.size) return el("div", { class: "empty", text: "These runs kept no measured values." });
+  return el("div", { class: "scroll" }, el("table", {},
+    el("tr", {}, el("th", { text: "Check" }), el("th", { text: "Limit" }), cols.map(r => el("th", { class: "t", title: r.suite + " " + r.stage, text: when(r.start) }))),
+    [...rowsMap].map(([name, row]) => el("tr", {}, el("td", { class: "ck", text: name }), el("td", { class: "v", text: row.limit || "" }),
+      cols.map((_, i) => { const c = row.v[i]; return el("td", { class: "v" + (c && !c.ok ? " no" : ""), text: c ? c.value : "" }); })))));
+}
+
+function unitView(id) {
+  const D = S.data;
+  const u = D.units.find(x => x.unit === id);
+  const runs = D.runs.filter(r => r.unit === id);
+  app.replaceChildren(el("div", {}, el("a", { href: "#", text: "← all runs" })), el("h2", { class: "mono", text: "Unit " + id }));
+  if (u) for (const a of u.apps) app.append(el("div", { class: "verdict " + (a.ok ? "ok" : "bad") }, el("b", { text: a.ok ? "✔ " : "✘ " }), a.verdict));
+  app.append(el("div", { class: "dim", text: "A unit passed for one application has not been tested for another." }));
+  app.append(el("h2", { text: "Measured, run after run" }), trend(runs));
+  app.append(el("h2", { text: `Runs (${runs.length})` }), runsTable(runs.slice().reverse()));
+}
+
+function suiteView(name) {
+  const runs = S.data.runs.filter(r => r.suite === name);
+  app.replaceChildren(el("div", {}, el("a", { href: "#", text: "← all runs" })), el("h2", { text: "Suite " + name }));
+  // Each test's record over the runs: a test that fails now and then is told from one that broke.
+  const tests = new Map();
+  for (const r of runs) for (const t of r.tests || []) {
+    if (!tests.has(t.name)) tests.set(t.name, { PASS: 0, FAIL: 0, SKIP: 0, lastFail: null });
+    const x = tests.get(t.name);
+    x[t.status] = (x[t.status] || 0) + 1;
+    if (t.status === "FAIL") x.lastFail = { r, t };
+  }
+  app.append(el("h2", { text: "Each test over the runs" }), el("div", { class: "scroll" }, el("table", {},
+    el("tr", {}, ["Test", "Passed", "Failed", "Skipped", "Last failure"].map(h => el("th", { text: h }))),
+    [...tests].map(([n, x]) => el("tr", { class: x.FAIL ? "FAILr" : "PASSr" }, el("td", { text: n }), el("td", { class: "n", text: x.PASS }),
+      el("td", { class: "n" + (x.FAIL ? " FAIL" : ""), text: x.FAIL }), el("td", { class: "n", text: x.SKIP }),
+      el("td", {}, x.lastFail ? [when(x.lastFail.r.start) + ": ", el("span", { class: "dim", text: x.lastFail.t.message })] : ""))))));
+  app.append(el("h2", { text: "Measured, run after run" }), trend(runs));
+  app.append(el("h2", { text: `Runs (${runs.length})` }), runsTable(runs.slice().reverse()));
+}
+
+function draw() {
+  if (!S.data) return;
+  document.getElementById("gen").textContent = `${S.data.runs.length} runs · made ${ago(S.data.made)} ago · TestCraft ${S.data.testcraft}`;
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get("unit")) unitView(h.get("unit"));
+  else if (h.get("suite")) suiteView(h.get("suite"));
+  else home();
+}
+async function load() {
+  try {
+    const r = await fetch("runs.json", { cache: "no-store" });
+    const d = await r.json();
+    const changed = !S.data || d.made !== S.data.made;
+    S.data = d;
+    if (changed && !document.activeElement?.matches("input")) draw();
+  } catch (e) { if (!S.data) app.textContent = "The history could not be read: " + e; }
+}
+async function loadNow() {
+  // The queue's server when there is one (the page can then add runs); else a now.json someone writes.
+  try {
+    const r = await fetch("api/state", { cache: "no-store" });
+    if (r.ok && (r.headers.get("content-type") || "").includes("json")) {
+      const first = !S.q;
+      S.q = await r.json();
+      // The first time the queue answers, the runs get their "again" buttons.
+      if (first) draw(); else drawNow();
+      return;
+    }
+  } catch (e) { /* no queue here */ }
+  S.q = null;
+  try {
+    const r = await fetch("now.json", { cache: "no-store" });
+    S.now = r.ok ? await r.json() : null;
+    if (r.ok) S.nowSeen = true;
+  } catch (e) { S.now = null; }
+  drawNow();
+}
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  let j = null;
+  try { j = await r.json(); } catch (e) { /* not JSON */ }
+  if (!r.ok) throw new Error((j && j.error) || ("HTTP " + r.status));
+  return j;
+}
+
+function roundsText(j) {
+  const n = j.rounds === 0 ? "until stopped" : `${j.done}/${j.rounds}`;
+  return j.kind ? `round ${Math.min(j.done + (j.state === "running" ? 1 : 0), j.rounds || Infinity)} · ${n}` : "";
+}
+function roundsMarks(j) {
+  return el("span", { class: "rounds", title: `${j.done - j.failed} passed, ${j.failed} failed` },
+    (j.results || []).slice(-40).map(r => el("span", { class: r.status === "PASS" ? "P" : "F", text: r.status === "PASS" ? "●" : "✘" })));
+}
+// Run it again: the same kind of run, ref and stage, back in the queue.
+function againButton(body, label) {
+  return el("button", { class: "stop", title: "Add the same run to the queue again", onclick: async e => {
+    if (!confirm(`Run again: ${(S.q.kinds.find(k => k.id === body.kind) || {}).title || body.kind}` + (body.ref ? ` @ ${body.ref}` : "") + "?")) return;
+    e.target.disabled = true;
+    try { const j = await post("api/jobs", body); e.target.textContent = `#${j.id} queued`; } catch (err) { alert(err.message); e.target.disabled = false; }
+    loadNow();
+  } }, label || "↻ again");
+}
+function againFromRun(r) {
+  const k = S.q && r.inputs && r.inputs.queue_kind;
+  if (!k || !S.q.kinds.some(x => x.id === k)) return null;
+  const kind = S.q.kinds.find(x => x.id === k);
+  return againButton({ kind: k, ref: r.inputs.ref || "", stage: (kind.stages || []).includes(r.stage) ? r.stage : "",
+    note: `again: ${r.suite}, ${when(r.start)}` });
+}
+
+function stopButton(j, label) {
+  return el("button", { class: "stop", onclick: async e => {
+    e.target.disabled = true;
+    try { await post(`api/jobs/${j.id}/cancel`); } catch (err) { alert(err.message); }
+    loadNow();
+  } }, label);
+}
+
+// The form is drawn once: the status around it is redrawn every few seconds without losing what is typed.
+function addForm() {
+  const Q = S.q, msg = el("div");
+  const kind = el("select", { name: "kind" }, Q.benches.map(b => el("optgroup", { label: b.title },
+    Q.kinds.filter(k => k.bench === b.name).map(k => el("option", { value: k.id, text: k.title })))));
+  const ref = el("input", { name: "ref", placeholder: "branch, tag or commit" });
+  const stage = el("select", { name: "stage" });
+  const rounds = el("input", { name: "rounds", type: "number", min: "1", value: "1" });
+  const until = el("input", { type: "checkbox" });
+  const interval = el("input", { name: "interval", type: "number", min: "0", value: "0" });
+  const stopFail = el("input", { type: "checkbox" });
+  const note = el("input", { name: "note", placeholder: "why (optional)" });
+  const doc = el("div", { class: "kdoc wide" });
+  const pick = () => {
+    const k = Q.kinds.find(x => x.id === kind.value);
+    if (!k) return;
+    ref.disabled = !k.repo;
+    ref.placeholder = k.repo ? (k.ref ? `default ${k.ref}` : "branch, tag or commit") : "this kind runs what is on the bench";
+    stage.replaceChildren(el("option", { value: "", text: "default" }), (k.stages || []).map(x => el("option", { value: x, text: x })));
+    stage.disabled = !(k.stages || []).length;
+    doc.textContent = k.doc || "";
+  };
+  kind.addEventListener("change", pick);
+  until.addEventListener("change", () => { rounds.disabled = until.checked; });
+  pick();
+  const f = el("form", { class: "add" },
+    el("label", {}, "Kind of run", kind), el("label", {}, "Ref", ref), el("label", {}, "Stage", stage),
+    el("label", {}, "Rounds", rounds), el("label", { class: "row" }, until, "until stopped"),
+    el("label", {}, "Pause between rounds (min)", interval), el("label", { class: "row" }, stopFail, "stop at the first failure"),
+    el("label", {}, "Note", note), doc,
+    el("div", {}, el("button", { type: "submit", text: "Add to the queue" })), el("div", { class: "wide" }, msg));
+  f.addEventListener("submit", async e => {
+    e.preventDefault();
+    msg.replaceChildren();
+    try {
+      const j = await post("api/jobs", { kind: kind.value, ref: ref.disabled ? "" : ref.value, stage: stage.value,
+        rounds: until.checked ? 0 : Math.max(1, +rounds.value || 1), interval_s: Math.round((+interval.value || 0) * 60),
+        stop_on_fail: stopFail.checked, note: note.value });
+      msg.append(el("div", { class: "msg ok", text: `#${j.id} ${j.what} is in the queue.` }));
+      note.value = "";
+      loadNow();
+    } catch (err) { msg.append(el("div", { class: "msg err", text: err.message })); }
+  });
+  return f;
+}
+
+function drawQueue(box) {
+  const Q = S.q;
+  if (!document.getElementById("qstatus")) {
+    S.form = S.form || addForm();
+    box.replaceChildren(el("div", { id: "qstatus" }), el("h3", { text: "Add a run" }), S.form);
+  }
+  const st = document.getElementById("qstatus");
+  const openDetails = new Set([...st.querySelectorAll("details[open]")].map(d => d.dataset.id));
+  st.replaceChildren();
+  st.append(el("div", { class: "cards" }, Q.benches.map(b => {
+    const j = b.job;
+    return el("div", { class: "card " + b.state },
+      el("b", {}, b.state === "busy" ? el("span", { class: "pulse" }) : null, b.title),
+      el("div", { class: "dim", text: b.state === "busy" ? `running for ${ago(j.round_started)}` : "free" + (b.waiting ? `, ${b.waiting} waiting` : "") }),
+      j ? el("div", { class: "what" }, `#${j.id} ${j.what}`, j.ref ? el("span", { class: "dim", text: " @ " + j.ref }) : null) : null,
+      j ? el("div", { class: "dim", text: [roundsText(j), j.who].filter(Boolean).join(" · ") }) : null,
+      j ? el("div", {}, roundsMarks(j), " ", stopButton(j, j.kind ? "stop" : "let go")) : null,
+      j && j.log && j.log.length ? el("details", { "data-id": "b" + j.id, open: openDetails.has("b" + j.id) }, el("summary", { class: "dim", text: "last lines" }),
+        el("pre", { class: "tail", text: j.log.join("\n") })) : null,
+      b.fixed && b.fixed.length ? el("div", { class: "dim", text: "fixed: " + b.fixed.join(", ") }) : null);
+  })));
+  const waiting = Q.jobs.filter(j => j.state === "waiting");
+  st.append(el("h3", { text: "Queue" }));
+  if (!waiting.length) st.append(el("div", { class: "empty", text: "Nothing waits." }));
+  else st.append(el("div", { class: "scroll" }, el("table", {}, el("tr", {}, ["#", "What", "Bench", "Ref", "Rounds", "Added by", "Waiting", ""].map(h => el("th", { text: h }))),
+    waiting.map(j => el("tr", {}, el("td", { class: "n", text: j.id }),
+      el("td", {}, j.what, j.note ? el("div", { class: "dim", text: j.note }) : null),
+      el("td", { text: (Q.benches.find(b => b.name === j.bench) || {}).title || j.bench }), el("td", { class: "mono", text: j.ref || "" }),
+      el("td", {}, j.kind ? (j.rounds === 0 ? `${j.done} done, until stopped` : `${j.done}/${j.rounds}`) : "hold",
+        j.interval_s ? el("div", { class: "dim", text: `pause ${Math.round(j.interval_s / 60)} min` + (new Date(j.not_before) > Date.now() ? `, next in ${ago(new Date(2 * Date.now() - new Date(j.not_before)).toISOString())}` : "") }) : null),
+      el("td", { text: j.who }), el("td", { class: "t", text: ago(j.added) }), el("td", {}, stopButton(j, "remove")))))));
+  st.append(el("h3", { text: "Finished" }));
+  if (!Q.recent.length) st.append(el("div", { class: "empty", text: "Nothing has run through the queue yet." }));
+  else st.append(el("div", { class: "scroll" }, el("table", {}, el("tr", {}, ["#", "What", "", "Rounds", "Ref", "By", "Ended", ""].map(h => el("th", { text: h }))),
+    Q.recent.slice(0, 15).map(j => el("tr", { class: (j.failed || j.state !== "done" ? "FAIL" : "PASS") + "r" },
+      el("td", { class: "n", text: j.id }), el("td", {}, j.what, j.note ? el("div", { class: "dim", text: j.note }) : null),
+      el("td", { class: j.state === "done" ? (j.failed ? "FAIL" : "PASS") : "dim", text: j.state === "done" ? (j.failed ? `${j.failed} failed` : "passed") : j.state }),
+      el("td", {}, roundsMarks(j), el("span", { class: "dim", text: ` ${j.done}` + (j.rounds ? `/${j.rounds}` : "") })),
+      el("td", { class: "mono", text: j.ref || "" }), el("td", { text: j.who }), el("td", { class: "t", text: when(j.ended) }),
+      el("td", {}, j.kind ? againButton({ kind: j.kind, ref: j.ref || "", stage: j.stage || "", rounds: j.rounds, interval_s: j.interval_s,
+        stop_on_fail: j.stop_on_fail, note: `again: #${j.id}` + (j.note ? ` (${j.note})` : "") }) : null))))));
+  st.append(el("div", { class: "gen", text: `Queue ${ago(Q.updated)} old · every 5 s` }));
+}
+window.addEventListener("hashchange", () => { draw(); scrollTo(0, 0); });
+load().then(loadNow);
+setInterval(loadNow, 5000);
+setInterval(load, 60000);
+</script>
+</body>
+</html>

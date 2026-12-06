@@ -39,42 +39,34 @@ pub fn orgs() -> Vec<String> {
 
 /// The line kept for a run: what is needed to judge a unit later, and where the full output is.
 pub fn record(r: &RunResult, out: Option<&Path>) -> Json {
-    let mut j = r.to_json();
+    record_json(r.to_json(), out)
+}
+
+/// The same from a run's output.json, as a station without the history wrote it.
+pub fn record_json(mut j: Json, out: Option<&Path>) -> Json {
+    fn checks(steps: &[Json], into: &mut Vec<Json>) {
+        for s in steps {
+            if let Some(c) = s.get("check") {
+                let mut c = c.clone();
+                c.set("line", s.get("line").cloned().unwrap_or(Json::Null));
+                into.push(c);
+            }
+            if let Some(kids) = s.get("steps") {
+                checks(kids.as_arr(), into);
+            }
+        }
+    }
     // The full steps stay in the run's own output; the history keeps each test's verdict and the checks.
-    let tests: Vec<Json> = r
-        .tests
+    let tests: Vec<Json> = j
+        .get("tests")
+        .map(Json::as_arr)
+        .unwrap_or(&[])
         .iter()
         .map(|t| {
-            let checks: Vec<Json> = t
-                .steps
-                .iter()
-                .flat_map(|s| s.walk())
-                .filter_map(|s| {
-                    let c = s.check.as_ref()?;
-                    let mut cj = Json::obj(vec![
-                        ("value", Json::str(c.value.as_str())),
-                        ("limit", Json::str(c.limit.as_str())),
-                        ("ok", Json::Bool(c.ok)),
-                        ("line", Json::Num(s.line as f64)),
-                    ]);
-                    if let Some(n) = &c.name {
-                        cj.set("name", Json::str(n.as_str()));
-                    }
-                    if let Some(n) = crate::limit::value_num(&c.value) {
-                        cj.set("number", Json::Num(n));
-                    }
-                    if let Some(u) = &c.unit {
-                        cj.set("unit", Json::str(u.as_str()));
-                    }
-                    Some(cj)
-                })
-                .collect();
-            Json::obj(vec![
-                ("name", Json::str(t.name.as_str())),
-                ("status", Json::str(t.status.word())),
-                ("message", Json::str(t.message.as_str())),
-                ("checks", Json::Arr(checks)),
-            ])
+            let mut cs = vec![];
+            checks(t.get("steps").map(Json::as_arr).unwrap_or(&[]), &mut cs);
+            let g = |k: &str| t.get(k).cloned().unwrap_or(Json::str(""));
+            Json::obj(vec![("name", g("name")), ("status", g("status")), ("message", g("message")), ("checks", Json::Arr(cs))])
         })
         .collect();
     j.set("tests", Json::Arr(tests));
@@ -85,6 +77,12 @@ pub fn record(r: &RunResult, out: Option<&Path>) -> Json {
         j.set("output", Json::str(o.display().to_string()));
     }
     j
+}
+
+/// Names one run: the same run brought in twice is known.
+pub fn run_key(j: &Json) -> String {
+    let s = |k: &str| j.get(k).and_then(Json::as_str).unwrap_or("").to_string();
+    crate::fnv64(format!("{}|{}|{}|{}|{}", s("suite"), s("start"), s("station"), s("unit"), s("stage")).as_bytes())
 }
 
 pub fn append(org: &str, line: &Json) -> Result<PathBuf, String> {

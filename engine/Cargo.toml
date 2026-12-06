@@ -1,6 +1,6 @@
 [package]
 name = "testcraft"
-version = "0.0.4"
+version = "0.0.5"
 edition = "2021"
 description = "Keyword-driven tests for the boards you make: one suite in CI and on the production jig, values judged against limits with the reason, report and log pages, a history per unit"
 license = "Apache-2.0"

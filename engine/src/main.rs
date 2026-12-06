@@ -42,7 +42,28 @@ History (one per organisation in ~/TestCraft/<org>, TESTCRAFT_HOME to move it)
   testcraft unit ID [--tests APP] [--json]
       a unit's runs and, with --tests, whether it has passed for that application: a unit passed for one
       application has not been tested for another
+  testcraft add OUTPUT.json|DIR.. [--org ORG]
+      runs made where the history is not (a CI runner, a jig without the network) into it: each run's
+      output.json, or the folder it is in; its pages are copied into the history. A run already in is told and left.
+  testcraft web DIR [--title TEXT] [--org ORG]
+      the history as a static web site in DIR, for any web server behind your own login: what runs now and
+      the queue (DIR/now.json when something writes it), where each suite stands, every run with its report
+      and log, each unit with its verdict and its measured values run after run. Run it again when the history grows.
   Every history command takes --org ORG when there are several (else TESTCRAFT_ORG).
+
+The benches' queue (one run at a time on each bench, whoever asks; benches and kinds of run in <org>/queue.json)
+  testcraft queue serve [--listen ADDR] [--web-from IP].. [--site DIR] [--org ORG]
+      the queue's server (default 127.0.0.1:3095). People reach it through a web server that does the login and
+      passes their name (X-Authentik-Username) from a --web-from address; programs give the queue's token.
+      --site: serves the pages `testcraft web DIR` made beside the API, for a queue with no web server in front.
+  testcraft hold --bench NAME [--what TEXT] [--ref REF] -- COMMAND..
+      waits for the bench in the queue, runs COMMAND holding it, and lets go: COMMAND's exit code. For CI jobs
+      and runs by hand, so they never meet another run on the bench.
+  testcraft agent --name NAME [--work DIR] [--org ORG]
+      runs the kinds of run given to NAME in queue.json, as they come: once or as a series, each from a
+      checkout at the ref asked, what they measure into the history. DIR: ~/TestCraft/agent.
+  The queue's address: --server URL or TESTCRAFT_QUEUE (http://host:port); its token: --token-file FILE or
+  TESTCRAFT_QUEUE_TOKEN (the server's own: <org>/queue-token, made on the first start).
 
   testcraft version
   testcraft help COMMAND, testcraft COMMAND --help    one command's part of this
@@ -51,6 +72,8 @@ History (one per organisation in ~/TestCraft/<org>, TESTCRAFT_HOME to move it)
 struct Args {
     pos: Vec<String>,
     opts: HashMap<String, Vec<String>>,
+    /// What follows `--`: a command to run.
+    rest: Vec<String>,
 }
 
 const FLAGS: [&str; 7] = ["--no-history", "--failed", "--json", "--quiet", "--help", "--events", "--strict"];
@@ -78,10 +101,14 @@ fn help_of(cmd: &str) -> Result<i32, String> {
 }
 
 fn parse_args(raw: &[String]) -> Result<Args, String> {
-    let mut a = Args { pos: vec![], opts: HashMap::new() };
+    let mut a = Args { pos: vec![], opts: HashMap::new(), rest: vec![] };
     let mut i = 0;
     while i < raw.len() {
         let x = &raw[i];
+        if x == "--" {
+            a.rest = raw[i + 1..].to_vec();
+            break;
+        }
         if let Some(k) = x.strip_prefix("--") {
             if FLAGS.contains(&x.as_str()) {
                 a.opts.entry(k.to_string()).or_default().push(String::new());
@@ -514,6 +541,114 @@ fn cmd_unit(a: &Args) -> Result<i32, String> {
     Ok(0)
 }
 
+fn cmd_add(a: &Args) -> Result<i32, String> {
+    if a.pos.len() < 2 {
+        return Err("testcraft add OUTPUT.json|DIR..".into());
+    }
+    let org = a.org()?;
+    let mut have: std::collections::HashSet<String> = history::all(&org).iter().map(history::run_key).collect();
+    let (mut added, mut there) = (0, 0);
+    for p in &a.pos[1..] {
+        let path = Path::new(p);
+        let file = if path.is_dir() { path.join("output.json") } else { path.to_path_buf() };
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let j = Json::parse(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+        if j.get("suite").and_then(Json::as_str).is_none() || j.get("start").and_then(Json::as_str).is_none() {
+            return Err(format!("{}: not a TestCraft run's output.json", file.display()));
+        }
+        let key = history::run_key(&j);
+        if !have.insert(key.clone()) {
+            println!("{}: {} {} already in {org}", file.display(), s(&j, "suite"), s(&j, "start"));
+            there += 1;
+            continue;
+        }
+        // The pages go with the run into the history: the runner's folder is gone with its next job.
+        let stamp: String = s(&j, "start").chars().filter(|c| c.is_ascii_digit()).take(14).collect();
+        let dest = history::dir(&org).join("pages").join(format!("{stamp}-{}", &key[..8]));
+        std::fs::create_dir_all(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+        let from = file.parent().unwrap_or(Path::new("."));
+        for f in ["output.json", "report.html", "log.html", "junit.xml"] {
+            if from.join(f).exists() {
+                std::fs::copy(from.join(f), dest.join(f)).map_err(|e| format!("{}: {e}", from.join(f).display()))?;
+            }
+        }
+        history::append(&org, &history::record_json(j.clone(), Some(&dest)))?;
+        println!("{}: {} {} {} -> {org}", file.display(), s(&j, "suite"), s(&j, "status"), s(&j, "start"));
+        added += 1;
+    }
+    println!("History: {org} ({added} run(s) added{})", if there > 0 { format!(", {there} already there") } else { String::new() });
+    Ok(0)
+}
+
+fn queue_client(a: &Args) -> Result<testcraft::queue::Client, String> {
+    let server = a.one("server").map(String::from).or(std::env::var("TESTCRAFT_QUEUE").ok()).ok_or("no queue: --server URL or TESTCRAFT_QUEUE")?;
+    let token = match a.one("token-file") {
+        Some(f) => std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?.trim().to_string(),
+        None => std::env::var("TESTCRAFT_QUEUE_TOKEN").map_err(|_| "no token: --token-file FILE or TESTCRAFT_QUEUE_TOKEN".to_string())?,
+    };
+    let host = std::process::Command::new("hostname").arg("-s").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    let user = std::env::var("USER").or(std::env::var("USERNAME")).unwrap_or_default();
+    let who = a.one("who").map(String::from).unwrap_or(format!("{user}@{host}"));
+    Ok(testcraft::queue::Client { server, token, who })
+}
+
+fn cmd_queue(a: &Args) -> Result<i32, String> {
+    match a.pos.get(1).map(String::as_str) {
+        Some("serve") => {
+            let org = a.org()?;
+            let tf = history::dir(&org).join("queue-token");
+            if !tf.exists() {
+                let mut b = [0u8; 24];
+                std::fs::File::open("/dev/urandom").and_then(|mut f| std::io::Read::read_exact(&mut f, &mut b)).map_err(|e| format!("/dev/urandom: {e}"))?;
+                let t: String = b.iter().map(|x| format!("{x:02x}")).collect();
+                std::fs::write(&tf, t + "\n").map_err(|e| format!("{}: {e}", tf.display()))?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&tf, std::fs::Permissions::from_mode(0o600));
+                }
+                println!("the queue's token: {}", tf.display());
+            }
+            let token = std::fs::read_to_string(&tf).map_err(|e| format!("{}: {e}", tf.display()))?.trim().to_string();
+            let mut web = vec![];
+            for w in a.all("web-from") {
+                web.push(w.parse().map_err(|_| format!("--web-from {w}: an IP address"))?);
+            }
+            testcraft::queue::serve(&org, a.one("listen").unwrap_or("127.0.0.1:3095"), token, web, a.one("site").map(PathBuf::from))?;
+            Ok(0)
+        }
+        _ => Err("testcraft queue serve".into()),
+    }
+}
+
+fn cmd_hold(a: &Args) -> Result<i32, String> {
+    let bench = a.one("bench").ok_or("testcraft hold --bench NAME -- COMMAND..")?;
+    if a.rest.is_empty() {
+        return Err("testcraft hold --bench NAME -- COMMAND..: no command".into());
+    }
+    let c = queue_client(a)?;
+    let what = a.one("what").map(String::from).unwrap_or(a.rest.join(" "));
+    testcraft::queue::hold(&c, bench, &what, a.one("ref"), &a.rest)
+}
+
+fn cmd_agent(a: &Args) -> Result<i32, String> {
+    let name = a.one("name").ok_or("testcraft agent --name NAME")?;
+    let c = queue_client(a)?;
+    let work = a.one("work").map(PathBuf::from).unwrap_or(testcraft::home().join("agent"));
+    let org = a.one("org").map(String::from).or(testcraft::default_org());
+    testcraft::queue::agent(&c, name, &work, org.as_deref())?;
+    Ok(0)
+}
+
+fn cmd_web(a: &Args) -> Result<i32, String> {
+    let dir = a.pos.get(1).ok_or("testcraft web DIR")?;
+    let org = a.org()?;
+    let title = a.one("title").map(String::from).unwrap_or(format!("TestCraft · {org}"));
+    let m = testcraft::web::write(&org, Path::new(dir), &title)?;
+    println!("{dir}: {} runs, {} units, {} new run page(s)", m.runs, m.units, m.pages_new);
+    Ok(0)
+}
+
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let a = match parse_args(&raw) {
@@ -548,6 +683,11 @@ fn main() {
         }
         Some("py") => cmd_py(&a),
         Some("runs") => cmd_runs(&a),
+        Some("add") => cmd_add(&a),
+        Some("queue") => cmd_queue(&a),
+        Some("hold") => cmd_hold(&a),
+        Some("agent") => cmd_agent(&a),
+        Some("web") => cmd_web(&a),
         Some("unit") => cmd_unit(&a),
         Some("init") => a.pos.get(1).ok_or("testcraft init ORG".to_string()).and_then(|o| {
             let d = history::init(o)?;

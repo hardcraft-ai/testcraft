@@ -29,6 +29,17 @@ case "${1:-build}" in
     grep -q "2.91 V below 3.2 V" "$O/fail/junit.xml"
     # A Python class through the bridge, keywords by their Python names, fields by their paths.
     (cd ../examples && PATH="$(dirname "$T"):$PATH" "$T" run python-bench.tc --no-history --quiet --out "$O/py")
+    # Runs made away from the history go into it once, and the history makes a site without the machine's paths.
+    export TESTCRAFT_HOME="$O/home"
+    "$T" init demo >/dev/null
+    "$T" add "$O/pass" "$O/fail/output.json" | grep "2 run(s) added" >/dev/null
+    "$T" add "$O/pass" | grep "already in demo" >/dev/null
+    "$T" web "$O/site" | grep "2 runs, 1 units, 2 new run page" >/dev/null
+    test -f "$O/site/r/$(ls "$O/site/r" | head -1)/report.html"
+    if grep -q "$O" "$O/site/runs.json"; then echo "the site names the machine's paths"; exit 1; fi
+    grep -q '"number":2.91' "$O/site/runs.json"
+    unset TESTCRAFT_HOME
+    echo "history add and web: ok"
     rm -rf "$O"
     ;;
   install)

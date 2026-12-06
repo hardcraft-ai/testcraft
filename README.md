@@ -53,12 +53,18 @@ testcraft run examples/sensor-node.tc --stage production --option temp \
 testcraft init myorg              # keep every run from now on
 testcraft unit 0x2C0033000F51383336343235 --tests sensor-node
 testcraft import results/*/output.xml --tests sensor-node   # Robot Framework runs into the history
+testcraft web site/               # the history as pages: where each suite stands, every run, every unit
+testcraft hold --bench node-bench -- sh ci/run.sh   # one run at a time on a bench, whoever runs it
 testcraft help
 ```
 
 A run writes `report.html` (the verdict at a glance, statistics by tag, every measurement), `log.html` (every step
 with its arguments, value, check and time), `junit.xml` for CI servers and `output.json` with everything. The exit
 code is the number of failed tests, so CI needs nothing more.
+
+Benches are shared through one queue: runs added from the history page (once, or as a series), CI jobs and people
+at the bench all wait their turn, and the page shows who has the bench and what waits. See
+[docs/queue.md](docs/queue.md).
 
 ## What is different
 

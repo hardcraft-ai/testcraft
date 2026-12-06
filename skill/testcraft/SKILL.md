@@ -79,6 +79,10 @@ testcraft run board.tc --set firmware=node-1.4.0                                
 testcraft run board.tc --stage production --option temp --set firmware=node-1.4.0 --station jig-1
 ```
 
+When the bench is shared through a queue (`TESTCRAFT_QUEUE` is set, or the user has one), never run on it
+directly: wrap the run in `testcraft hold --bench NAME --what "why" -- testcraft run ...`, which waits its turn and
+lets go at the end. Runs and series can also be added from the history page (docs/queue.md).
+
 The exit code is the number of failed tests. Show the user the report path; when a test failed, read
 `output.json` (or the log) and say which value missed which limit, and what that points to on the board.
 

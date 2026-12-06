@@ -7,13 +7,16 @@
 //! id. Part of hardcraft.ai.
 
 pub mod history;
+pub mod http;
 pub mod json;
 pub mod limit;
+pub mod queue;
 pub mod report;
 pub mod robot;
 pub mod run;
 pub mod suite;
 pub mod time;
+pub mod web;
 pub mod xml;
 
 use std::path::PathBuf;
