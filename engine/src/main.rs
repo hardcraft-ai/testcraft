@@ -180,9 +180,18 @@ fn cmd_import(a: &Args) -> Result<i32, String> {
     let org = if a.flag("no-history") { None } else { a.org().ok() };
     let several = a.pos.len() > 2;
     let mut failed = 0;
+    let mut skipped = 0;
     for p in &a.pos[1..] {
-        let text = std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?;
-        let r = testcraft::robot::import(&text, p, &opt)?;
+        // One unreadable file (one still being written, one cut short) is told and skipped, the rest go in.
+        let r = match std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}")).and_then(|t| testcraft::robot::import(&t, p, &opt)) {
+            Ok(r) => r,
+            Err(e) if several => {
+                eprintln!("testcraft: skipped {e}");
+                skipped += 1;
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
         let out = match a.one("out") {
             Some(o) if several => PathBuf::from(o).join(Path::new(p).parent().and_then(|d| d.file_name()).unwrap_or_default()),
             Some(o) => PathBuf::from(o),
@@ -201,7 +210,10 @@ fn cmd_import(a: &Args) -> Result<i32, String> {
         }
     }
     if let Some(org) = &org {
-        println!("History: {org} ({} run(s) added)", a.pos.len() - 1);
+        println!("History: {org} ({} run(s) added)", a.pos.len() - 1 - skipped);
+    }
+    if skipped > 0 {
+        println!("{skipped} file(s) skipped");
     }
     Ok(failed.min(250))
 }
