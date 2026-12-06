@@ -1,0 +1,37 @@
+# The production and CI test of a made-up sensor node, run on a made-up jig (fake-jig.py).
+#   testcraft run sensor-node.tc --set firmware=node-1.4.0
+#   testcraft run sensor-node.tc --stage production --option temp --set firmware=node-1.4.0 --station jig-1
+
+suite     Sensor node
+tests     sensor-node
+board     sensor-node-b
+option    temp      Temperature sensor fitted
+input     firmware
+library   jig       python3 fake-jig.py
+
+setup
+    jig.power      on
+    ${uid} =       jig.uid
+    unit           ${uid}
+    jig.flash      ${firmware}
+
+test  Firmware answers  [ci production]
+    ${fw} =        jig.hello
+    check          ${fw}      == ${firmware}
+
+test  Supply  [ci production]
+    ${vdd} =       jig.voltage    TP3
+    check          ${vdd}     3.20 .. 3.40 V
+    ${idd} =       jig.current
+    check          ${idd}     <= 2.5 mA
+
+test  Radio reaches the gateway  [production]
+    ${heard} =     jig.radio-frames    20
+    check          ${heard}   >= 80 %
+
+test  Temperature sensor  [production]  when temp
+    ${t} =         jig.temperature
+    check          ${t}       15 .. 35 °C
+
+teardown
+    jig.power      off

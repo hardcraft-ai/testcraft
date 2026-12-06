@@ -1,0 +1,56 @@
+---
+name: testcraft
+description: Test the user's boards with the testcraft command - write a test suite from what a board must do (supply, firmware, radio, sensors) with limits for every measurement, write a keyword library for their jig or instruments in any language, run the suite in CI or on the production jig, read a failed run's report and log, and tell from the history whether a unit has passed for an application. Use when the user asks for a production test, a CI test on real hardware, a test for a jig, "test this board", to check why a unit failed, or whether a board has been tested.
+---
+
+# TestCraft: one test for CI and for the jig
+
+`testcraft` runs a suite and keeps the record; deciding what must be measured, and the limits, is yours and the
+user's. Read [docs/suites.md](../../docs/suites.md) once for the format; `testcraft help` for the commands.
+
+## 1. A suite for a board
+
+Ask, or read from the schematic and the firmware, what the board must do in its application, and turn each into a
+measurement with a limit. Not "the radio works" but "the gateway hears at least 80 % of 20 frames".
+
+- `tests APP`: the application, not the board. The same board with other firmware is another suite.
+- Every value goes through `check` with a limit and a unit. A limit from the datasheet or a measurement of good
+  units, and say which in a comment.
+- The unit's chip id early in `setup` (`unit ${uid}`), so every run is kept under it.
+- Stage tags: what can run on the CI bench (`ci`) and what only the jig can do (`production`), long runs `burn-in`.
+- Parts fitted on some units only are `option`s and their tests `when OPTION`.
+- `input firmware` and a `check ${fw} == ${firmware}`: the unit runs what was flashed.
+
+`testcraft check SUITE.tc` before anything is run; it names the line and what is wrong.
+
+## 2. A library for the jig
+
+A library is a program answering one JSON line per call (docs/suites.md "Libraries"), in whatever language drives
+the jig. Keep one keyword to one action, return the measured value as text with no unit, put what helps a person in
+`log`, and on failure return `error` with what went wrong and where ("no supply on TP3"), never just "failed".
+[examples/fake-jig.py](../../examples/fake-jig.py) is the smallest one.
+
+## 3. Running
+
+```sh
+testcraft run board.tc --set firmware=node-1.4.0                                  # CI bench
+testcraft run board.tc --stage production --option temp --set firmware=node-1.4.0 --station jig-1
+```
+
+The exit code is the number of failed tests. Show the user the report path; when a test failed, read
+`output.json` (or the log) and say which value missed which limit, and what that points to on the board.
+
+## 4. Has this unit passed?
+
+```sh
+testcraft unit UID --tests APP
+```
+
+Tell the user exactly what it says: passed or failed, where and when, earlier failures, and "untested for APP" when
+the unit was only tested with another application. A unit that failed before and passes now is worth a second
+look; say so.
+
+## Rules
+
+- Never loosen a limit to make a unit pass without the user deciding it, and record why in the suite.
+- Never edit or prune the history.

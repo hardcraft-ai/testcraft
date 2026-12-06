@@ -1,0 +1,13 @@
+TestCraft
+Copyright 2026 the TestCraft contributors (hardcraft.ai)
+
+This repository contains original work only, under the licences named in README.md.
+
+Command line tool (engine/)
+  No third-party components: Rust standard library only.
+
+Used on the user's machine, not distributed
+  sh (or cmd on Windows)                called to start the libraries and run steps a suite names.
+  python3                               only for the example library in examples/.
+
+Robot Framework is a trademark of the Robot Framework Foundation. TestCraft is not affiliated with it.

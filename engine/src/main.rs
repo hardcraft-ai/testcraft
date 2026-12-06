@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The testcraft command.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use testcraft::json::Json;
+use testcraft::run::{self, Settings, Status};
+use testcraft::suite::{Suite, BUILTIN, STAGES};
+use testcraft::{history, report};
+
+const USAGE: &str = "testcraft: keyword-driven tests for the boards you make, the same suite in CI and on the jig
+
+Running a suite
+  testcraft run SUITE.tc [--stage ci|production|burn-in] [--set NAME=VALUE].. [--option NAME]..
+                [--unit ID] [--station NAME] [--test WORD].. [--out DIR] [--org ORG] [--no-history]
+      Runs the suite and writes DIR/report.html, log.html, junit.xml and output.json (DIR: results/<suite>-<time>
+      beside the suite). --stage picks the tests tagged for it (untagged tests run everywhere, default ci);
+      --set gives the suite's inputs; --option says what is fitted on this unit; --test runs only tests whose
+      name has WORD. The run goes to the organisation's history when there is one (testcraft init).
+      Exit code: the number of failed tests (at most 250), 251 when the suite cannot be run.
+  testcraft check SUITE.tc..             read the suites and say what is wrong, nothing is run
+  testcraft keywords [SUITE.tc]          the built-in keywords, and the suite's libraries
+
+History (one per organisation in ~/TestCraft/<org>, TESTCRAFT_HOME to move it)
+  testcraft init ORG                     a new history
+  testcraft orgs                         the histories there are
+  testcraft runs [--unit ID] [--tests APP] [--failed] [--last N] [--json]
+  testcraft unit ID [--tests APP] [--json]
+      a unit's runs and, with --tests, whether it has passed for that application: a unit passed for one
+      application has not been tested for another
+  Every history command takes --org ORG when there are several (else TESTCRAFT_ORG).
+
+  testcraft version
+";
+
+struct Args {
+    pos: Vec<String>,
+    opts: HashMap<String, Vec<String>>,
+}
+
+const FLAGS: [&str; 4] = ["--no-history", "--failed", "--json", "--quiet"];
+
+fn parse_args(raw: &[String]) -> Result<Args, String> {
+    let mut a = Args { pos: vec![], opts: HashMap::new() };
+    let mut i = 0;
+    while i < raw.len() {
+        let x = &raw[i];
+        if let Some(k) = x.strip_prefix("--") {
+            if FLAGS.contains(&x.as_str()) {
+                a.opts.entry(k.to_string()).or_default().push(String::new());
+            } else {
+                let v = raw.get(i + 1).ok_or(format!("{x} needs a value"))?;
+                a.opts.entry(k.to_string()).or_default().push(v.clone());
+                i += 1;
+            }
+        } else {
+            a.pos.push(x.clone());
+        }
+        i += 1;
+    }
+    Ok(a)
+}
+
+impl Args {
+    fn one(&self, k: &str) -> Option<&str> {
+        self.opts.get(k).and_then(|v| v.last()).map(String::as_str)
+    }
+    fn all(&self, k: &str) -> Vec<String> {
+        self.opts.get(k).cloned().unwrap_or_default()
+    }
+    fn flag(&self, k: &str) -> bool {
+        self.opts.contains_key(k)
+    }
+    fn org(&self) -> Result<String, String> {
+        if let Some(o) = self.one("org") {
+            return Ok(o.to_string());
+        }
+        if let Some(o) = testcraft::default_org() {
+            return Ok(o);
+        }
+        match history::orgs().as_slice() {
+            [one] => Ok(one.clone()),
+            [] => Err("no history yet: testcraft init ORG".into()),
+            many => Err(format!("several histories ({}): --org ORG", many.join(", "))),
+        }
+    }
+}
+
+fn read_suite(path: &str) -> Result<(Suite, String), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    Suite::parse(&text).map(|s| (s, text)).map_err(|errs| {
+        let mut m = format!("{path}:");
+        for e in errs {
+            m += &format!("\n  {e}");
+        }
+        m
+    })
+}
+
+fn stamp() -> String {
+    testcraft::time::now_iso().replace([':', '-'], "").replace('T', "-").trim_end_matches('Z').to_string()
+}
+
+fn cmd_run(a: &Args) -> Result<i32, String> {
+    let path = a.pos.get(1).ok_or("testcraft run SUITE.tc")?;
+    let (suite, _) = read_suite(path)?;
+    let stage = a.one("stage").unwrap_or("ci").to_string();
+    if !STAGES.contains(&stage.as_str()) {
+        return Err(format!("--stage {stage}: one of {}", STAGES.join(", ")));
+    }
+    let mut inputs = vec![];
+    for kv in a.all("set") {
+        let (k, v) = kv.split_once('=').ok_or(format!("--set {kv}: NAME=VALUE"))?;
+        inputs.push((k.to_string(), v.to_string()));
+    }
+    let dir = Path::new(path).parent().map(Path::to_path_buf).filter(|p| !p.as_os_str().is_empty()).unwrap_or(PathBuf::from("."));
+    let set = Settings {
+        stage,
+        station: a.one("station").map(String::from),
+        unit: a.one("unit").map(String::from),
+        inputs,
+        options: a.all("option"),
+        only: a.all("test"),
+        dir: dir.clone(),
+        progress: !a.flag("quiet"),
+    };
+    let org = if a.flag("no-history") { None } else { a.org().ok() };
+    let result = run::run(&suite, path, &set)?;
+    let out = match a.one("out") {
+        Some(o) => PathBuf::from(o),
+        None => dir.join("results").join(format!("{}-{}", suite.tests_app, stamp())),
+    };
+    report::write_all(&result, &out)?;
+    let (p, f, s) = result.counts();
+    println!("{}: {} ({p} passed, {f} failed, {s} skipped){}", suite.name, result.status.word(),
+        if result.message.is_empty() { String::new() } else { format!(": {}", result.message) });
+    println!("Report: {}", out.join("report.html").display());
+    println!("Log:    {}", out.join("log.html").display());
+    match (&org, &result.unit) {
+        (Some(org), _) => {
+            let full = std::fs::canonicalize(&out).unwrap_or(out.clone());
+            let f = history::append(org, &history::record(&result, Some(&full)))?;
+            println!("History: {}", f.display());
+            if result.unit.is_none() {
+                println!("  (no unit id: the run is kept but belongs to no unit; give one with `unit ID` or --unit)");
+            }
+        }
+        (None, Some(_)) if !a.flag("no-history") => println!("History: none kept (testcraft init ORG to keep every run)"),
+        _ => {}
+    }
+    let failed = f + if result.status == Status::Fail && f == 0 { 1 } else { 0 };
+    Ok(failed.min(250) as i32)
+}
+
+fn cmd_check(a: &Args) -> Result<i32, String> {
+    if a.pos.len() < 2 {
+        return Err("testcraft check SUITE.tc..".into());
+    }
+    let mut bad = 0;
+    for p in &a.pos[1..] {
+        match read_suite(p) {
+            Ok((s, _)) => println!("{p}: {} tests for {}, ok", s.tests.len(), s.tests_app),
+            Err(e) => {
+                println!("{e}");
+                bad += 1;
+            }
+        }
+    }
+    Ok(bad)
+}
+
+fn cmd_keywords(a: &Args) -> Result<i32, String> {
+    println!("Built-in keywords:");
+    for (_, _, h) in BUILTIN {
+        println!("  {h}");
+    }
+    if let Some(p) = a.pos.get(1) {
+        let (s, _) = read_suite(p)?;
+        if !s.libraries.is_empty() {
+            println!("\nLibraries of {p} (LIBRARY.keyword ARG..; a program answering one JSON line per call):");
+            for (n, c) in &s.libraries {
+                println!("  {n:<12} {c}");
+            }
+        }
+    }
+    Ok(0)
+}
+
+fn s(j: &Json, k: &str) -> String {
+    j.get(k).and_then(Json::as_str).unwrap_or("").to_string()
+}
+
+fn cmd_runs(a: &Args) -> Result<i32, String> {
+    let org = a.org()?;
+    let all = history::all(&org);
+    let mut v: Vec<&Json> = all
+        .iter()
+        .filter(|j| a.one("unit").is_none_or(|u| s(j, "unit") == u))
+        .filter(|j| a.one("tests").is_none_or(|t| s(j, "tests_app") == t))
+        .filter(|j| !a.flag("failed") || s(j, "status") == "FAIL")
+        .collect();
+    let last: usize = a.one("last").and_then(|n| n.parse().ok()).unwrap_or(30);
+    if v.len() > last {
+        v.drain(..v.len() - last);
+    }
+    if a.flag("json") {
+        println!("{}", Json::Arr(v.into_iter().cloned().collect()).pretty());
+        return Ok(0);
+    }
+    for j in v {
+        let c = j.get("counts");
+        let n = |k| c.and_then(|c| c.get(k)).and_then(Json::as_f64).unwrap_or(0.0) as u64;
+        println!(
+            "{}  {:<4}  {:<16} {:<10} {:<26} {}/{}/{}  {}",
+            s(j, "start"),
+            s(j, "status"),
+            s(j, "tests_app"),
+            s(j, "stage"),
+            j.get("unit").and_then(Json::as_str).unwrap_or("-"),
+            n("pass"),
+            n("fail"),
+            n("skip"),
+            s(j, "message")
+        );
+    }
+    Ok(0)
+}
+
+fn cmd_unit(a: &Args) -> Result<i32, String> {
+    let id = a.pos.get(1).ok_or("testcraft unit ID")?;
+    let org = a.org()?;
+    let all = history::all(&org);
+    let mine: Vec<&Json> = all.iter().filter(|j| &s(j, "unit") == id).collect();
+    let verdict = a.one("tests").map(|app| history::unit_verdict(&mine, app));
+    if a.flag("json") {
+        let mut j = Json::obj(vec![("unit", Json::str(id.as_str())), ("runs", Json::Arr(mine.iter().map(|j| (*j).clone()).collect()))]);
+        if let Some(v) = &verdict {
+            j.set("verdict", Json::str(v.verdict.as_str()));
+            j.set("ok", Json::Bool(v.ok));
+        }
+        println!("{}", j.pretty());
+        return Ok(verdict.map(|v| if v.ok { 0 } else { 1 }).unwrap_or(0));
+    }
+    if mine.is_empty() {
+        println!("{id}: no runs in {org}");
+    }
+    for j in &mine {
+        println!("{}  {:<4}  {:<16} {:<10} {}", s(j, "start"), s(j, "status"), s(j, "tests_app"), s(j, "stage"), s(j, "message"));
+        for t in j.get("tests").map(Json::as_arr).unwrap_or(&[]) {
+            if s(t, "status") == "FAIL" {
+                println!("      FAIL {}: {}", s(t, "name"), s(t, "message"));
+            }
+        }
+    }
+    if let Some(v) = &verdict {
+        println!("\n{id}: {}", v.verdict);
+        return Ok(if v.ok { 0 } else { 1 });
+    }
+    Ok(0)
+}
+
+fn main() {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let a = match parse_args(&raw) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("testcraft: {e}");
+            std::process::exit(251);
+        }
+    };
+    let res = match a.pos.first().map(String::as_str) {
+        Some("run") => cmd_run(&a),
+        Some("check") => cmd_check(&a),
+        Some("keywords") => cmd_keywords(&a),
+        Some("runs") => cmd_runs(&a),
+        Some("unit") => cmd_unit(&a),
+        Some("init") => a.pos.get(1).ok_or("testcraft init ORG".to_string()).and_then(|o| {
+            let d = history::init(o)?;
+            println!("{o}: {}", d.display());
+            Ok(0)
+        }),
+        Some("orgs") => {
+            for o in history::orgs() {
+                println!("{o}");
+            }
+            Ok(0)
+        }
+        Some("version") | Some("--version") => {
+            println!("testcraft {}", env!("CARGO_PKG_VERSION"));
+            Ok(0)
+        }
+        None | Some("help") | Some("--help") | Some("-h") => {
+            print!("{USAGE}");
+            Ok(0)
+        }
+        Some(x) => Err(format!("no command {x}; testcraft help")),
+    };
+    match res {
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            eprintln!("testcraft: {e}");
+            std::process::exit(251);
+        }
+    }
+}

@@ -1,0 +1,20 @@
+[package]
+name = "testcraft"
+version = "0.0.1"
+edition = "2021"
+description = "Keyword-driven tests for the boards you make: one suite in CI and on the production jig, values judged against limits with the reason, report and log pages, a history per unit"
+license = "Apache-2.0"
+repository = "https://github.com/hardcraft-ai/testcraft"
+
+[lib]
+name = "testcraft"
+path = "src/lib.rs"
+
+[[bin]]
+name = "testcraft"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3

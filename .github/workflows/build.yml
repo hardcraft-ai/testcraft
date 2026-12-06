@@ -1,0 +1,19 @@
+name: build
+
+# Pushes are checked on the developers' own machines (sh rakenna.sh ci); the hosted machines run for pull
+# requests, release tags, and by hand.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh rakenna.sh ci
