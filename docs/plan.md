@@ -73,4 +73,27 @@ junit.xml, output.json; history per organisation with the verdict per unit and a
 7. **Libraries for the family**: BusCraft instruments (VISA-style), the jig tester's capabilities, programmers
    (flash and read back), label printing after a pass.
 8. **Parallel stations**: several jigs on one machine, each with its own library processes.
-9. **A web view** of the history: units, failures, the last runs per station.
+9. **The web view**: a run live as it goes (steps, values against their limits), the history by unit, product and
+   station, failures with their reasons, trends of a measurement, the resources and who holds them, the suites. The
+   same pages served by `testcraft serve` on a jig's machine or as files from CI.
+10. **CI integrations**: a ready step for GitHub Actions and Forgejo Actions, GitLab and Jenkins through junit.xml; a
+   summary of the run in the job page and the pull request, failures annotated at the suite's line, the report pages
+   as the job's artefact, and a hardware test that waits in a queue for a free bench instead of failing.
+11. **Test resources**: see below.
+
+## Test resources
+
+A hardware test needs things: a probe, a power supply, a meter, a jig, a unit on a bench. Two runs must not take the
+same one, and the record must say which one measured.
+
+- The suite says what it needs by what it can do, not by name: `needs  probe  swd`, `needs  supply  0..5 V 1 A`,
+  `needs  jig  sensor-node-b`. A CI run does not name a bench.
+- Before the run the resources are reserved and handed to the libraries (`${probe}`, `${supply}`); a reservation is
+  held by a heartbeat, so a crashed run does not keep a bench, and released at the end.
+- The resources found are the run's: which probe, which meter (and its calibration date) measured each unit goes to
+  the result and the history.
+- The unit's identity can come from the resource: a probe or a bootloader reads the chip's id before the test.
+- Where the resources are kept is a backend: a plain file of the bench's resources to start, and a protocol so a
+  lab's own system can serve them. The reference is the lab system TestCraft grew out of, which already finds the
+  probes and boards on every USB port, reads their chips' ids, reserves them with handles and a watchdog, and
+  answers "which free bench can do this".
