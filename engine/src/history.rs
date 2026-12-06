@@ -98,7 +98,7 @@ pub fn append(org: &str, line: &Json) -> Result<PathBuf, String> {
     Ok(f)
 }
 
-/// Every run kept, oldest first.
+/// Every run kept, by when it started, oldest first.
 pub fn all(org: &str) -> Vec<Json> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir(org).join("runs"))
         .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "jsonl")).collect())
@@ -112,6 +112,11 @@ pub fn all(org: &str) -> Vec<Json> {
             }
         }
     }
+    // By when the run started, not when it was written: runs taken in later (an import) find their place.
+    out.sort_by(|a, b| {
+        let k = |j: &Json| j.get("start").and_then(Json::as_str).unwrap_or("").to_string();
+        k(a).cmp(&k(b))
+    });
     out
 }
 
@@ -126,7 +131,8 @@ pub struct UnitVerdict {
 /// with said not to count.
 pub fn unit_verdict(runs: &[&Json], app: &str) -> UnitVerdict {
     let s = |j: &Json, k: &str| j.get(k).and_then(Json::as_str).unwrap_or("").to_string();
-    let mine: Vec<&&Json> = runs.iter().filter(|j| s(j, "tests_app") == app).collect();
+    let mut mine: Vec<&&Json> = runs.iter().filter(|j| s(j, "tests_app") == app).collect();
+    mine.sort_by_key(|j| s(j, "start"));
     let others: Vec<String> = {
         let mut v: Vec<String> = runs.iter().map(|j| s(j, "tests_app")).filter(|a| a != app).collect();
         v.sort();
@@ -188,7 +194,7 @@ mod tests {
         let a = run("gate", "production", "FAIL", "2026-12-01T10:00:00Z");
         let b = run("gate", "production", "PASS", "2026-12-02T10:00:00Z");
         let c = run("node", "production", "PASS", "2026-12-03T10:00:00Z");
-        let v = unit_verdict(&[&a, &b, &c], "gate");
+        let v = unit_verdict(&[&b, &a, &c], "gate");
         assert!(v.ok);
         assert!(v.verdict.contains("failed 1 time"), "{}", v.verdict);
         let v = unit_verdict(&[&c], "gate");
