@@ -155,6 +155,16 @@ fn event(kind: &str, mut j: Json) -> String {
 }
 
 fn shell(cmd: &str) -> Command {
+    // "testcraft ..." (a Python library through `testcraft py`) is this very program, wherever it was started
+    // from: a CI host may run a downloaded copy that is not on PATH.
+    let own;
+    let cmd = match (cmd.strip_prefix("testcraft "), std::env::current_exe()) {
+        (Some(rest), Ok(exe)) if !cfg!(windows) => {
+            own = format!("'{}' {rest}", exe.display().to_string().replace('\'', "'\\''"));
+            own.as_str()
+        }
+        _ => cmd,
+    };
     if cfg!(windows) {
         let mut c = Command::new("cmd");
         c.arg("/C").arg(cmd);
