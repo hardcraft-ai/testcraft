@@ -117,13 +117,14 @@ enum Block {
 }
 
 /// Keywords every suite has, with their least number of arguments.
-pub const BUILTIN: [(&str, usize, &str); 8] = [
+pub const BUILTIN: [(&str, usize, &str); 9] = [
     ("log", 1, "log TEXT..                 a line in the log"),
     ("run", 1, "run COMMAND [ARG..]        a program; its output is the value, an exit code other than 0 fails"),
     ("check", 2, "check VALUE LIMIT [UNIT]    VALUE against MIN .. MAX, >= MIN, <= MAX, == V or != V; the test goes on"),
     ("set", 1, "set VALUE                  the value itself, for ${name} = set VALUE"),
     ("sleep", 1, "sleep SECONDS"),
     ("unit", 1, "unit ID                    the unit under test: its chip's own id, the key of its history"),
+    ("record", 2, "record NAME VALUE..        a fact about the run kept with it, beside the inputs: the instrument's id, its version"),
     ("fail", 1, "fail TEXT                  fails the test here"),
     ("should-contain", 2, "should-contain TEXT PART  fails when TEXT does not contain PART"),
 ];

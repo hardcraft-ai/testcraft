@@ -141,6 +141,8 @@ struct Runner<'a> {
     vars: HashMap<String, String>,
     libs: HashMap<String, Library>,
     unit: Option<String>,
+    /// Facts about the run learned while it runs (`record`): kept beside the inputs.
+    recorded: Vec<(String, String)>,
     /// Where the steps now running belong: "setup", "teardown" or the test's name.
     current: String,
 }
@@ -306,6 +308,13 @@ impl<'a> Runner<'a> {
                     self.vars.insert("unit".into(), args[0].clone());
                     Ok(None)
                 }
+                "record" => {
+                    let v = args[1..].join(" ");
+                    self.recorded.retain(|(k, _)| k != &args[0]);
+                    self.recorded.push((args[0].clone(), v.clone()));
+                    self.vars.insert(args[0].clone(), v);
+                    Ok(None)
+                }
                 "fail" => Err(args.join(" ")),
                 "should-contain" => {
                     if args[0].contains(&args[1]) {
@@ -454,7 +463,7 @@ pub fn run(suite: &Suite, source: &str, set: &Settings) -> Result<RunResult, Str
     if let Some(u) = &set.unit {
         vars.insert("unit".into(), u.clone());
     }
-    let mut rn = Runner { suite, set, vars, libs: HashMap::new(), unit: set.unit.clone(), current: "setup".into() };
+    let mut rn = Runner { suite, set, vars, libs: HashMap::new(), unit: set.unit.clone(), recorded: vec![], current: "setup".into() };
     let start = crate::time::now_iso();
     let t0 = Instant::now();
     let (setup, setup_stop, setup_checks) = rn.steps(&suite.setup);
@@ -518,7 +527,11 @@ pub fn run(suite: &Suite, source: &str, set: &Settings) -> Result<RunResult, Str
         stage: set.stage.clone(),
         station: set.station.clone(),
         unit: rn.unit.clone(),
-        inputs: set.inputs.clone(),
+        inputs: {
+            let mut i: Vec<(String, String)> = set.inputs.iter().filter(|(k, _)| !rn.recorded.iter().any(|(r, _)| r == k)).cloned().collect();
+            i.extend(rn.recorded.iter().cloned());
+            i
+        },
         options: set.options.clone(),
         setup,
         tests,

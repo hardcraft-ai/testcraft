@@ -95,6 +95,7 @@ given and `${unit}` once it is known.
 | `unit  ID` | The unit under test: the chip's own id (an MCU's unique id, not a serial number written later). |
 | `fail  TEXT` | Fails the test here. |
 | `should-contain  TEXT  PART` | Fails when TEXT does not contain PART. |
+| `record  NAME  VALUE..` | A fact about the run learned while it runs, such as the version an instrument reports: kept with the run beside the inputs (pages, history) and usable as `${NAME}`. |
 
 Any other failure ends the test at that step; the following tests still run.
 
