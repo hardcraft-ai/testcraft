@@ -3,6 +3,8 @@
 #   sh rakenna.sh              release build
 #   sh rakenna.sh test         unit tests
 #   sh rakenna.sh ci           build, tests, clippy, the example suite run passing and failing
+#   sh rakenna.sh install      build, the command to ~/.local/bin and the skills linked into ~/.claude/skills
+#   sh rakenna.sh vscode       the VS Code extension as vscode/testcraft-X.Y.Z.vsix, the skills packed in it
 set -e
 cd "$(dirname "$0")/engine"
 H=/Volumes/HOMEROS/rust
@@ -28,6 +30,24 @@ case "${1:-build}" in
     # A Python class through the bridge, keywords by their Python names, fields by their paths.
     (cd ../examples && PATH="$(dirname "$T"):$PATH" "$T" run python-bench.tc --no-history --quiet --out "$O/py")
     rm -rf "$O"
+    ;;
+  install)
+    cargo build --release
+    mkdir -p "$HOME/.local/bin" "$HOME/.claude/skills"
+    install -m 755 "${CARGO_TARGET_DIR:-target}/release/testcraft" "$HOME/.local/bin/testcraft"
+    for s in "$PWD"/../skill/*; do
+      d="$HOME/.claude/skills/$(basename "$s")"
+      if [ -e "$d" ] && [ ! -L "$d" ]; then echo "left as it is: $d"; continue; fi
+      ln -sfn "$s" "$d"
+    done
+    "$HOME/.local/bin/testcraft" version
+    ;;
+  vscode)
+    cd ../vscode
+    rm -rf media && mkdir media && cp -R ../skill media/skills
+    cp ../LICENSE LICENSE
+    npx --yes @vscode/vsce@3.2.1 package --no-dependencies --allow-missing-repository
+    rm -rf media LICENSE
     ;;
   *) cargo build --release ;;
 esac

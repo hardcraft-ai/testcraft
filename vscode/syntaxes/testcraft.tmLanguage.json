@@ -1,0 +1,39 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "TestCraft",
+  "scopeName": "source.testcraft",
+  "patterns": [
+    { "include": "#comment" },
+    {
+      "name": "meta.test.testcraft",
+      "match": "^(test)(\\s{2,}|\\t)(.*?)(?=\\s{2,}|\\t|$)",
+      "captures": { "1": { "name": "keyword.control.testcraft" }, "3": { "name": "entity.name.function.testcraft" } }
+    },
+    { "name": "keyword.control.testcraft", "match": "^(setup|teardown)\\s*$" },
+    {
+      "match": "^(suite|tests|board|option|input|library)\\b",
+      "captures": { "1": { "name": "storage.type.testcraft" } }
+    },
+    { "name": "entity.other.attribute-name.tag.testcraft", "match": "\\[[^\\]]*\\]" },
+    { "name": "keyword.other.when.testcraft", "match": "\\bwhen\\b" },
+    { "include": "#variable" },
+    {
+      "match": "^(\\s+)(?:(\\$\\{[^}]*\\})\\s*=\\s*)?(check)\\b",
+      "captures": { "2": { "name": "variable.other.testcraft" }, "3": { "name": "keyword.operator.check.testcraft" } }
+    },
+    {
+      "match": "^(\\s+)(?:(\\$\\{[^}]*\\})\\s*=\\s*)?([A-Za-z0-9_-]+\\.)?([A-Za-z0-9_.-]+)",
+      "captures": {
+        "2": { "name": "variable.other.testcraft" },
+        "3": { "name": "entity.name.namespace.testcraft" },
+        "4": { "name": "support.function.testcraft" }
+      }
+    },
+    { "name": "keyword.operator.limit.testcraft", "match": "(\\.\\.|>=|<=|==|!=)" },
+    { "name": "constant.numeric.testcraft", "match": "(?<![\\w.])-?(0x[0-9A-Fa-f]+|\\d+(?:[.,]\\d+)?)" }
+  ],
+  "repository": {
+    "comment": { "name": "comment.line.number-sign.testcraft", "match": "(^|\\s{2,}|\\t)#.*$" },
+    "variable": { "name": "variable.other.testcraft", "match": "\\$\\{[^}]*\\}" }
+  }
+}

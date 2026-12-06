@@ -1,0 +1,96 @@
+{
+  "name": "testcraft",
+  "displayName": "TestCraft",
+  "description": "Tests of real boards beside your code and your AI: run a test from its line, see every measured value against its limit right there, the report and the log in tabs of their own, and runs your AI makes in the terminal shown the same way. Make testing fun again.",
+  "version": "0.0.1",
+  "publisher": "hardcraft",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hardcraft-ai/testcraft"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Testing",
+    "Programming Languages",
+    "Visualization"
+  ],
+  "keywords": [
+    "hardware",
+    "hil",
+    "production test",
+    "embedded",
+    "keyword-driven"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:testcraft",
+    "workspaceContains:**/*.tc",
+    "workspaceContains:**/output.json"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "testcraft",
+        "aliases": ["TestCraft", "testcraft"],
+        "extensions": [".tc"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "testcraft",
+        "scopeName": "source.testcraft",
+        "path": "./syntaxes/testcraft.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      { "command": "testcraft.runSuite", "title": "Run the suite", "category": "TestCraft", "icon": "$(play)" },
+      { "command": "testcraft.runTest", "title": "Run this test", "category": "TestCraft" },
+      { "command": "testcraft.rerun", "title": "Run again", "category": "TestCraft" },
+      { "command": "testcraft.report", "title": "Show the last report", "category": "TestCraft" },
+      { "command": "testcraft.log", "title": "Show the last log", "category": "TestCraft" },
+      { "command": "testcraft.openRun", "title": "Show a run (output.json)", "category": "TestCraft" },
+      { "command": "testcraft.clear", "title": "Clear the values shown", "category": "TestCraft" },
+      { "command": "testcraft.skills", "title": "Install the skills for Claude", "category": "TestCraft" }
+    ],
+    "menus": {
+      "editor/title": [
+        { "command": "testcraft.runSuite", "when": "editorLangId == testcraft", "group": "navigation" }
+      ],
+      "explorer/context": [
+        { "command": "testcraft.runSuite", "when": "resourceExtname == .tc" },
+        { "command": "testcraft.openRun", "when": "resourceFilename == output.json" }
+      ]
+    },
+    "configuration": {
+      "title": "TestCraft",
+      "properties": {
+        "testcraft.path": {
+          "type": "string",
+          "default": "",
+          "description": "The testcraft program. Empty: looked for on the PATH, in ~/.local/bin and in ~/.cargo/bin."
+        },
+        "testcraft.stage": {
+          "type": "string",
+          "enum": ["ci", "production", "burn-in"],
+          "default": "ci",
+          "description": "The stage runs started here are made in."
+        },
+        "testcraft.history": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keep runs started here in the organisation's history. Off: runs from the editor are tries, the history keeps the real ones."
+        },
+        "testcraft.openReport": {
+          "type": "string",
+          "enum": ["always", "onFailure", "never"],
+          "default": "always",
+          "description": "When a run ends (yours or your AI's), show its report in a tab beside."
+        }
+      }
+    }
+  }
+}

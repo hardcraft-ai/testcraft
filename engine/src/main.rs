@@ -157,7 +157,9 @@ fn cmd_run(a: &Args) -> Result<i32, String> {
         progress: !a.flag("quiet") && !a.flag("json"),
     };
     let org = if a.flag("no-history") { None } else { a.org().ok() };
-    let result = run::run(&suite, path, &set)?;
+    // The suite by its full path, so an editor finds it whoever ran it and from where.
+    let full_src = std::fs::canonicalize(path).map(|p| p.display().to_string()).unwrap_or(path.clone());
+    let result = run::run(&suite, &full_src, &set)?;
     let out = match a.one("out") {
         Some(o) => PathBuf::from(o),
         None => dir.join("results").join(format!("{}-{}", suite.tests_app, stamp())),
