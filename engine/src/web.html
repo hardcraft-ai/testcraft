@@ -49,6 +49,21 @@
   .verdict.ok { border-left-color: var(--pass); font-weight: 400; color: inherit; }
   .verdict.bad { border-left-color: var(--fail); font-weight: 400; color: inherit; }
   .scroll { overflow-x: auto; }
+  form.add { background: #fff; border: 1px solid var(--line); padding: 10px 12px; display: grid; gap: 8px 14px;
+             grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); align-items: end; }
+  form.add label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--dim); }
+  form.add input, form.add select, form.add button { font: inherit; font-size: 14px; padding: 4px 6px; color: #1b1b1b; }
+  form.add .wide { grid-column: 1 / -1; }
+  form.add .row { flex-direction: row; align-items: center; gap: 6px; font-size: 14px; color: inherit; }
+  form.add button { background: var(--run); color: #fff; border: 0; border-radius: 4px; padding: 6px 14px; cursor: pointer; }
+  .kdoc { font-size: 12.5px; color: var(--dim); }
+  .msg { padding: 6px 10px; margin-top: 6px; }
+  .msg.err { background: #fbe3e3; color: var(--fail); }
+  .msg.ok { background: #e3f3e5; color: var(--pass); }
+  button.stop { font: inherit; font-size: 12px; padding: 1px 8px; cursor: pointer; }
+  pre.tail { margin: 6px 0 0; max-height: 16em; overflow: auto; background: #1e1e1e; color: #ddd; padding: 6px 8px; font-size: 11.5px; white-space: pre-wrap; }
+  .rounds { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; letter-spacing: 1px; }
+  .rounds .P { color: var(--pass); } .rounds .F { color: var(--fail); }
   a.mono { white-space: nowrap; }
   td.ck { min-width: 16em; }
 </style>
@@ -116,6 +131,7 @@ function inputsText(r) { return Object.entries(r.inputs || {}).map(([k, v]) => `
 function drawNow() {
   const box = document.getElementById("now");
   if (!box) return;
+  if (S.q) { drawQueue(box); return; }
   box.replaceChildren();
   const N = S.now;
   if (!N) {
@@ -161,7 +177,7 @@ function runsTable(rows, opts = {}) {
       el("td", { class: "n", text: cnt(r) }),
       el("td", {}, bar(r)),
       el("td", { class: "n", text: dur(r.ms) }),
-      el("td", { class: "t" }, links(r))))));
+      el("td", { class: "t" }, links(r), againFromRun(r) ? [" ", againFromRun(r)] : null)))));
 }
 
 function home() {
@@ -271,6 +287,18 @@ async function load() {
   } catch (e) { if (!S.data) app.textContent = "The history could not be read: " + e; }
 }
 async function loadNow() {
+  // The queue's server when there is one (the page can then add runs); else a now.json someone writes.
+  try {
+    const r = await fetch("api/state", { cache: "no-store" });
+    if (r.ok && (r.headers.get("content-type") || "").includes("json")) {
+      const first = !S.q;
+      S.q = await r.json();
+      // The first time the queue answers, the runs get their "again" buttons.
+      if (first) draw(); else drawNow();
+      return;
+    }
+  } catch (e) { /* no queue here */ }
+  S.q = null;
   try {
     const r = await fetch("now.json", { cache: "no-store" });
     S.now = r.ok ? await r.json() : null;
@@ -278,9 +306,140 @@ async function loadNow() {
   } catch (e) { S.now = null; }
   drawNow();
 }
+
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  let j = null;
+  try { j = await r.json(); } catch (e) { /* not JSON */ }
+  if (!r.ok) throw new Error((j && j.error) || ("HTTP " + r.status));
+  return j;
+}
+
+function roundsText(j) {
+  const n = j.rounds === 0 ? "until stopped" : `${j.done}/${j.rounds}`;
+  return j.kind ? `round ${Math.min(j.done + (j.state === "running" ? 1 : 0), j.rounds || Infinity)} · ${n}` : "";
+}
+function roundsMarks(j) {
+  return el("span", { class: "rounds", title: `${j.done - j.failed} passed, ${j.failed} failed` },
+    (j.results || []).slice(-40).map(r => el("span", { class: r.status === "PASS" ? "P" : "F", text: r.status === "PASS" ? "●" : "✘" })));
+}
+// Run it again: the same kind of run, ref and stage, back in the queue.
+function againButton(body, label) {
+  return el("button", { class: "stop", title: "Add the same run to the queue again", onclick: async e => {
+    if (!confirm(`Run again: ${(S.q.kinds.find(k => k.id === body.kind) || {}).title || body.kind}` + (body.ref ? ` @ ${body.ref}` : "") + "?")) return;
+    e.target.disabled = true;
+    try { const j = await post("api/jobs", body); e.target.textContent = `#${j.id} queued`; } catch (err) { alert(err.message); e.target.disabled = false; }
+    loadNow();
+  } }, label || "↻ again");
+}
+function againFromRun(r) {
+  const k = S.q && r.inputs && r.inputs.queue_kind;
+  if (!k || !S.q.kinds.some(x => x.id === k)) return null;
+  const kind = S.q.kinds.find(x => x.id === k);
+  return againButton({ kind: k, ref: r.inputs.ref || "", stage: (kind.stages || []).includes(r.stage) ? r.stage : "",
+    note: `again: ${r.suite}, ${when(r.start)}` });
+}
+
+function stopButton(j, label) {
+  return el("button", { class: "stop", onclick: async e => {
+    e.target.disabled = true;
+    try { await post(`api/jobs/${j.id}/cancel`); } catch (err) { alert(err.message); }
+    loadNow();
+  } }, label);
+}
+
+// The form is drawn once: the status around it is redrawn every few seconds without losing what is typed.
+function addForm() {
+  const Q = S.q, msg = el("div");
+  const kind = el("select", { name: "kind" }, Q.benches.map(b => el("optgroup", { label: b.title },
+    Q.kinds.filter(k => k.bench === b.name).map(k => el("option", { value: k.id, text: k.title })))));
+  const ref = el("input", { name: "ref", placeholder: "branch, tag or commit" });
+  const stage = el("select", { name: "stage" });
+  const rounds = el("input", { name: "rounds", type: "number", min: "1", value: "1" });
+  const until = el("input", { type: "checkbox" });
+  const interval = el("input", { name: "interval", type: "number", min: "0", value: "0" });
+  const stopFail = el("input", { type: "checkbox" });
+  const note = el("input", { name: "note", placeholder: "why (optional)" });
+  const doc = el("div", { class: "kdoc wide" });
+  const pick = () => {
+    const k = Q.kinds.find(x => x.id === kind.value);
+    if (!k) return;
+    ref.disabled = !k.repo;
+    ref.placeholder = k.repo ? (k.ref ? `default ${k.ref}` : "branch, tag or commit") : "this kind runs what is on the bench";
+    stage.replaceChildren(el("option", { value: "", text: "default" }), (k.stages || []).map(x => el("option", { value: x, text: x })));
+    stage.disabled = !(k.stages || []).length;
+    doc.textContent = k.doc || "";
+  };
+  kind.addEventListener("change", pick);
+  until.addEventListener("change", () => { rounds.disabled = until.checked; });
+  pick();
+  const f = el("form", { class: "add" },
+    el("label", {}, "Kind of run", kind), el("label", {}, "Ref", ref), el("label", {}, "Stage", stage),
+    el("label", {}, "Rounds", rounds), el("label", { class: "row" }, until, "until stopped"),
+    el("label", {}, "Pause between rounds (min)", interval), el("label", { class: "row" }, stopFail, "stop at the first failure"),
+    el("label", {}, "Note", note), doc,
+    el("div", {}, el("button", { type: "submit", text: "Add to the queue" })), el("div", { class: "wide" }, msg));
+  f.addEventListener("submit", async e => {
+    e.preventDefault();
+    msg.replaceChildren();
+    try {
+      const j = await post("api/jobs", { kind: kind.value, ref: ref.disabled ? "" : ref.value, stage: stage.value,
+        rounds: until.checked ? 0 : Math.max(1, +rounds.value || 1), interval_s: Math.round((+interval.value || 0) * 60),
+        stop_on_fail: stopFail.checked, note: note.value });
+      msg.append(el("div", { class: "msg ok", text: `#${j.id} ${j.what} is in the queue.` }));
+      note.value = "";
+      loadNow();
+    } catch (err) { msg.append(el("div", { class: "msg err", text: err.message })); }
+  });
+  return f;
+}
+
+function drawQueue(box) {
+  const Q = S.q;
+  if (!document.getElementById("qstatus")) {
+    S.form = S.form || addForm();
+    box.replaceChildren(el("div", { id: "qstatus" }), el("h3", { text: "Add a run" }), S.form);
+  }
+  const st = document.getElementById("qstatus");
+  const openDetails = new Set([...st.querySelectorAll("details[open]")].map(d => d.dataset.id));
+  st.replaceChildren();
+  st.append(el("div", { class: "cards" }, Q.benches.map(b => {
+    const j = b.job;
+    return el("div", { class: "card " + b.state },
+      el("b", {}, b.state === "busy" ? el("span", { class: "pulse" }) : null, b.title),
+      el("div", { class: "dim", text: b.state === "busy" ? `running for ${ago(j.round_started)}` : "free" + (b.waiting ? `, ${b.waiting} waiting` : "") }),
+      j ? el("div", { class: "what" }, `#${j.id} ${j.what}`, j.ref ? el("span", { class: "dim", text: " @ " + j.ref }) : null) : null,
+      j ? el("div", { class: "dim", text: [roundsText(j), j.who].filter(Boolean).join(" · ") }) : null,
+      j ? el("div", {}, roundsMarks(j), " ", stopButton(j, j.kind ? "stop" : "let go")) : null,
+      j && j.log && j.log.length ? el("details", { "data-id": "b" + j.id, open: openDetails.has("b" + j.id) }, el("summary", { class: "dim", text: "last lines" }),
+        el("pre", { class: "tail", text: j.log.join("\n") })) : null,
+      b.fixed && b.fixed.length ? el("div", { class: "dim", text: "fixed: " + b.fixed.join(", ") }) : null);
+  })));
+  const waiting = Q.jobs.filter(j => j.state === "waiting");
+  st.append(el("h3", { text: "Queue" }));
+  if (!waiting.length) st.append(el("div", { class: "empty", text: "Nothing waits." }));
+  else st.append(el("div", { class: "scroll" }, el("table", {}, el("tr", {}, ["#", "What", "Bench", "Ref", "Rounds", "Added by", "Waiting", ""].map(h => el("th", { text: h }))),
+    waiting.map(j => el("tr", {}, el("td", { class: "n", text: j.id }),
+      el("td", {}, j.what, j.note ? el("div", { class: "dim", text: j.note }) : null),
+      el("td", { text: (Q.benches.find(b => b.name === j.bench) || {}).title || j.bench }), el("td", { class: "mono", text: j.ref || "" }),
+      el("td", {}, j.kind ? (j.rounds === 0 ? `${j.done} done, until stopped` : `${j.done}/${j.rounds}`) : "hold",
+        j.interval_s ? el("div", { class: "dim", text: `pause ${Math.round(j.interval_s / 60)} min` + (new Date(j.not_before) > Date.now() ? `, next in ${ago(new Date(2 * Date.now() - new Date(j.not_before)).toISOString())}` : "") }) : null),
+      el("td", { text: j.who }), el("td", { class: "t", text: ago(j.added) }), el("td", {}, stopButton(j, "remove")))))));
+  st.append(el("h3", { text: "Finished" }));
+  if (!Q.recent.length) st.append(el("div", { class: "empty", text: "Nothing has run through the queue yet." }));
+  else st.append(el("div", { class: "scroll" }, el("table", {}, el("tr", {}, ["#", "What", "", "Rounds", "Ref", "By", "Ended", ""].map(h => el("th", { text: h }))),
+    Q.recent.slice(0, 15).map(j => el("tr", { class: (j.failed || j.state !== "done" ? "FAIL" : "PASS") + "r" },
+      el("td", { class: "n", text: j.id }), el("td", {}, j.what, j.note ? el("div", { class: "dim", text: j.note }) : null),
+      el("td", { class: j.state === "done" ? (j.failed ? "FAIL" : "PASS") : "dim", text: j.state === "done" ? (j.failed ? `${j.failed} failed` : "passed") : j.state }),
+      el("td", {}, roundsMarks(j), el("span", { class: "dim", text: ` ${j.done}` + (j.rounds ? `/${j.rounds}` : "") })),
+      el("td", { class: "mono", text: j.ref || "" }), el("td", { text: j.who }), el("td", { class: "t", text: when(j.ended) }),
+      el("td", {}, j.kind ? againButton({ kind: j.kind, ref: j.ref || "", stage: j.stage || "", rounds: j.rounds, interval_s: j.interval_s,
+        stop_on_fail: j.stop_on_fail, note: `again: #${j.id}` + (j.note ? ` (${j.note})` : "") }) : null))))));
+  st.append(el("div", { class: "gen", text: `Queue ${ago(Q.updated)} old · every 5 s` }));
+}
 window.addEventListener("hashchange", () => { draw(); scrollTo(0, 0); });
 load().then(loadNow);
-setInterval(loadNow, 15000);
+setInterval(loadNow, 5000);
 setInterval(load, 60000);
 </script>
 </body>

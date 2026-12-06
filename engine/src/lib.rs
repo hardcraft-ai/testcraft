@@ -7,8 +7,10 @@
 //! id. Part of hardcraft.ai.
 
 pub mod history;
+pub mod http;
 pub mod json;
 pub mod limit;
+pub mod queue;
 pub mod report;
 pub mod robot;
 pub mod run;

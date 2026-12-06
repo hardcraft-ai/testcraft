@@ -32,9 +32,9 @@ case "${1:-build}" in
     # Runs made away from the history go into it once, and the history makes a site without the machine's paths.
     export TESTCRAFT_HOME="$O/home"
     "$T" init demo >/dev/null
-    "$T" add "$O/pass" "$O/fail/output.json" | grep -q "2 run(s) added"
-    "$T" add "$O/pass" | grep -q "already in demo"
-    "$T" web "$O/site" | grep -q "2 runs, 1 units, 2 new run page"
+    "$T" add "$O/pass" "$O/fail/output.json" | grep "2 run(s) added" >/dev/null
+    "$T" add "$O/pass" | grep "already in demo" >/dev/null
+    "$T" web "$O/site" | grep "2 runs, 1 units, 2 new run page" >/dev/null
     test -f "$O/site/r/$(ls "$O/site/r" | head -1)/report.html"
     if grep -q "$O" "$O/site/runs.json"; then echo "the site names the machine's paths"; exit 1; fi
     grep -q '"number":2.91' "$O/site/runs.json"
