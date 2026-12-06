@@ -29,6 +29,7 @@
     ['Limit', 'The range a value must be in to pass. Written once, with where it came from: a datasheet, or good boards measured.'],
     ['Smoke test', 'The first quick look after a change: does it power up, boot and answer. If there is smoke, stop here.'],
     ['Independent test design', 'The tests are designed by someone who did not write the firmware, from what the board must do. The author tests what the code does; an outsider tests what it should do, and catches the mistakes the author cannot see.'],
+    ['Proof of concept (POC)', 'Trying an idea fast: the developer (or the AI) writes quick tests straight from the code. Good for speed; not proof that the board does what it must.'],
     ['Unit test', 'A test of one small piece of code on its own, usually on the computer, without the board.'],
     ['Hardware-in-the-loop (HIL)', 'The real board on a bench, driven and measured by the tests, as part of CI.'],
     ['CI (continuous integration)', 'Tests that run by themselves when code changes: after a commit, before a merge, every night.'],
@@ -216,7 +217,7 @@
       el(
         'header',
         { class: 'top' },
-        el('div', { class: 'title' }, el('h1', { text: S.suite }), el('div', { class: 'sub', text: `Tests ${S.tests_app}${S.board ? ' on ' + S.board : ''} · ${S.tests.length} tests` })),
+        el('div', { class: 'title' }, el('h1', { text: S.suite }), el('div', { class: 'sub', text: `Tests ${S.tests_app}${S.board ? ' on ' + S.board : ''}${S.revision ? ' · revision ' + S.revision : ''} · ${S.tests.length} tests` })),
         el('button', { class: 'primary big', text: live ? 'Running…' : '▶ Run the tests', disabled: !!live || problems.length > 0 || null, onclick: () => send({ type: 'run' }) }),
         el(
           'div',
@@ -232,7 +233,10 @@
     if (problems.length) main.append(problemBox());
     if (S.doc) main.append(el('div', { class: 'doc suite', text: S.doc }));
     main.append(
-      S.designed_by
+      S.poc != null
+        ? el('div', { class: 'designed poc', title: 'Quick tests written from the code while developing. They help you move fast; they do not prove the board meets its requirements.' },
+            el('b', { text: 'Proof of concept' }), ` · tests written from the code${S.poc ? ': ' + S.poc : ''}. Production runs refuse it: when it becomes a product, make revision 1 with tests designed by an outsider.`)
+        : S.designed_by
         ? el('div', { class: 'designed' }, el('b', { text: 'Designed by ' }), S.designed_by, S.requirements.length ? el('span', { text: ` · from ${S.requirements.join('; ')}` }) : null)
         : el('div', { class: 'designed missing', title: 'Tests are worth most when someone other than the firmware’s author designs them from the requirements' },
             'Who designed these tests is not recorded. Best: an outsider, from the requirements, not from the code.'),

@@ -14,6 +14,8 @@ Lines that start at the left edge.
 | `tests  APP` | **Required.** The application under test, the key of every unit's history. A unit passed for `sensor-node` has not been tested for `sensor-gate`, even on the same board: different firmware tests different parts. |
 | `board  NAME` | The board the suite runs on. |
 | `designed-by  WHO` | Who designed the tests: best someone other than the firmware's author, such as a fresh agent that never saw the code. Shown in the pages and kept in the history. |
+| `poc  [WHY]` | A proof of concept: tests written quickly from the code by its developer (person or AI), no outsider and no requirements needed. Runs are kept and marked; a unit with only POC passes is not "passed" for the application. Take the line out, and have the tests designed by an outsider, when it becomes a product. |
+| `revision  NAME` | The tests' revision: `1`, `2`, `B`. Kept with every run, and a unit's verdict names it. |
 | `requirements  WHAT` | What the tests were designed from: a requirement document, a datasheet section, the spec. One line each; several lines add up. |
 | `option  NAME  [description]` | Something fitted on some units only (a sensor, a variant). Given at run time with `--option NAME`. |
 | `input  NAME..` | Values the run must be given with `--set NAME=VALUE`: the firmware flashed, the serial to write. They become `${NAME}`. |
@@ -41,6 +43,20 @@ test  Supply  [commit production]
     ${vdd} =       jig.voltage    TP3            # TP3 is the 3.3 V rail
     check          ${vdd}     3.20 .. 3.40 V     # regulator datasheet 6.1: 3.3 V ±3 %
 ```
+
+## From a proof of concept to production
+
+1. **Proof of concept.** `poc  WHY` at the top. The developer (or the AI) writes quick tests from the code. Runs are
+   kept, marked, and never make a unit "passed". `--stage production` and `release` refuse a POC suite.
+2. **First production revision.** Take the `poc` line out and add `revision  1`. The tests are designed again by an
+   outsider from the requirements (`designed-by`, `requirements`); the POC tests may show what is worth measuring,
+   but the limits come from the requirements. Every test says why it is there and every check where its limit
+   comes from.
+3. **Later revisions.** A changed limit or test is a new revision; old runs keep the revision they ran.
+
+`testcraft check --strict` checks what production and release runs require: no `poc`, a designer and requirements,
+a description for the suite and for every test, a source for every limit. A production or release run checks the
+same before it starts.
 
 `testcraft check` gives hints (not errors) for a suite without a description, a test without one, a check whose
 limit has no source and a suite that does not say who designed it from what.

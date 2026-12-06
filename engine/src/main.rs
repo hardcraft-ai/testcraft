@@ -51,7 +51,7 @@ struct Args {
     opts: HashMap<String, Vec<String>>,
 }
 
-const FLAGS: [&str; 6] = ["--no-history", "--failed", "--json", "--quiet", "--help", "--events"];
+const FLAGS: [&str; 7] = ["--no-history", "--failed", "--json", "--quiet", "--help", "--events", "--strict"];
 
 /// One command's part of the help: its lines and the lines indented under them.
 fn help_of(cmd: &str) -> Result<i32, String> {
@@ -142,6 +142,14 @@ fn cmd_run(a: &Args) -> Result<i32, String> {
     let stage = a.one("stage").unwrap_or("commit").to_string();
     if !STAGES.contains(&stage.as_str()) {
         return Err(format!("--stage {stage}: one of {}", STAGES.join(", ")));
+    }
+    // What is sold is tested by a finished suite: designed from the requirements, every test and limit explained.
+    if stage == "production" || stage == "release" {
+        let p = strict(&suite);
+        if !p.is_empty() {
+            let lines: Vec<String> = p.iter().map(|(l, m)| if *l > 0 { format!("  line {l}: {m}") } else { format!("  {m}") }).collect();
+            return Err(format!("{path}: not ready for {stage}:\n{}", lines.join("\n")));
+        }
     }
     let mut inputs = vec![];
     for kv in a.all("set") {
@@ -304,12 +312,33 @@ fn cmd_check(a: &Args) -> Result<i32, String> {
         let text = std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?;
         match Suite::parse(&text) {
             Ok(s) if !json => {
-                println!("{p}: {} tests for {}, ok", s.tests.len(), s.tests_app);
-                for h in hints(&s) {
-                    println!("{p}:{}: hint: {}", if h.0 > 0 { h.0.to_string() } else { "-".into() }, h.1);
+                let st = a.flag("strict");
+                let found = if st { strict(&s) } else { hints(&s) };
+                if st && !found.is_empty() {
+                    bad += 1;
+                    println!("{p}: not ready for production or release");
+                } else {
+                    println!("{p}: {} tests for {}{}, ok", s.tests.len(), s.tests_app, s.revision.as_ref().map(|r| format!(", revision {r}")).unwrap_or_default());
+                }
+                for h in found {
+                    println!("{p}:{}: {}{}", if h.0 > 0 { h.0.to_string() } else { "-".into() }, if st { "" } else { "hint: " }, h.1);
                 }
             }
-            Ok(_) => {}
+            Ok(s) => {
+                if a.flag("strict") {
+                    let found = strict(&s);
+                    if !found.is_empty() {
+                        bad += 1;
+                    }
+                    for (line, msg) in found {
+                        problems.push(Json::obj(vec![
+                            ("file", Json::str(p.as_str())),
+                            ("line", Json::Num(line as f64)),
+                            ("message", Json::str(msg)),
+                        ]));
+                    }
+                }
+            }
             Err(errs) => {
                 bad += 1;
                 for e in errs {
@@ -337,11 +366,23 @@ fn cmd_check(a: &Args) -> Result<i32, String> {
     Ok(bad)
 }
 
+/// What stops a suite from testing products (production and release): a proof of concept, or anything `hints` finds.
+fn strict(s: &Suite) -> Vec<(usize, String)> {
+    if s.poc.is_some() {
+        return vec![(0, "a proof of concept (poc) tests no products: make the first production revision, its tests designed by an outsider from the requirements".into())];
+    }
+    hints(s)
+}
+
 /// What would make the suite easier to trust and read; not mistakes.
 fn hints(s: &Suite) -> Vec<(usize, String)> {
     let mut h = vec![];
     if s.doc.is_empty() {
         h.push((1, "no description: say at the top, in a comment, what the suite tests and why".into()));
+    }
+    if s.poc.is_some() {
+        // A proof of concept is written from the code on purpose: no designer to name, no requirements yet.
+        return h.into_iter().take(1).collect();
     }
     if s.designed_by.is_none() {
         h.push((0, "who designed the tests is not recorded (designed-by): best someone other than the firmware's author".into()));

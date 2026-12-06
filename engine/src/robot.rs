@@ -207,6 +207,8 @@ pub fn import(text: &str, path: &str, opt: &Import) -> Result<RunResult, String>
         doc: top.child("doc").map(|d| d.text.clone()).unwrap_or_default(),
         designed_by: None,
         requirements: vec![],
+        poc: None,
+        revision: None,
         tests_app: opt.tests_app.clone().unwrap_or_else(|| slug(&name)),
         board: None,
         hash,

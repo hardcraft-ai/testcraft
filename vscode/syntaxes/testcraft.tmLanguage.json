@@ -11,7 +11,7 @@
     },
     { "name": "keyword.control.testcraft", "match": "^(setup|teardown)\\s*$" },
     {
-      "match": "^(suite|tests|board|designed-by|requirements|option|input|library)\\b",
+      "match": "^(suite|tests|board|designed-by|requirements|poc|revision|option|input|library)\\b",
       "captures": { "1": { "name": "storage.type.testcraft" } }
     },
     { "name": "entity.other.attribute-name.tag.testcraft", "match": "\\[[^\\]]*\\]" },

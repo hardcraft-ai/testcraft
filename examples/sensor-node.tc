@@ -12,6 +12,9 @@ suite         Sensor node
 tests         sensor-node
 board         sensor-node-b
 
+# The first production revision of these tests; every run keeps it, so a unit's pass says which tests it passed.
+revision      1
+
 # The tests were designed from what the board must do, not from the firmware's code: someone who did not
 # write the firmware reads the requirements and decides what to measure and what counts as good.
 designed-by   independent agent (not the firmware's author)

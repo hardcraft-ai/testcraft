@@ -52,6 +52,11 @@ pub struct Suite {
     pub designed_by: Option<String>,
     /// What the tests were designed from: requirements, datasheets, the spec; not the code under test.
     pub requirements: Vec<String>,
+    /// A proof of concept: tests written quickly from the code by its developer, why in words. Its passes are
+    /// kept but prove nothing about the requirements.
+    pub poc: Option<String>,
+    /// The suite's revision, in words: "1", "B". Kept with every run, so a unit's pass names the tests it passed.
+    pub revision: Option<String>,
     pub options: Vec<(String, String)>,
     /// Inputs the run must be given (`--set NAME=VALUE`): the firmware flashed, the serial written.
     pub inputs: Vec<String>,
@@ -203,6 +208,8 @@ impl Suite {
                 "board" => s.board = rest.first().cloned(),
                 "designed-by" => s.designed_by = Some(rest.join(" ")),
                 "requirements" => s.requirements.push(rest.join(" ")),
+                "poc" => s.poc = Some(rest.join(" ")),
+                "revision" => s.revision = Some(rest.join(" ")),
                 "option" => match rest.first() {
                     Some(id) if name_ok(id) => {
                         s.options.push((id.clone(), rest.get(1).cloned().unwrap_or_else(|| id.clone())))
@@ -248,7 +255,7 @@ impl Suite {
                     block = Block::Test;
                 }
                 other => errs.push(format!(
-                    "line {line}: \"{other}\" is not a setting; suite, tests, board, option, input, library, setup, test, teardown"
+                    "line {line}: \"{other}\" is not a setting; suite, tests, board, designed-by, requirements, poc, revision, option, input, library, setup, test, teardown"
                 )),
             }
         }
@@ -365,6 +372,8 @@ impl Suite {
             ("doc", Json::str(self.doc.as_str())),
             ("designed_by", self.designed_by.as_ref().map(|d| Json::str(d.as_str())).unwrap_or(Json::Null)),
             ("requirements", Json::Arr(self.requirements.iter().map(|r| Json::str(r.as_str())).collect())),
+            ("poc", self.poc.as_ref().map(|p| Json::str(p.as_str())).unwrap_or(Json::Null)),
+            ("revision", self.revision.as_ref().map(|p| Json::str(p.as_str())).unwrap_or(Json::Null)),
             ("tests_app", Json::str(self.tests_app.as_str())),
             ("board", self.board.as_ref().map(|b| Json::str(b.as_str())).unwrap_or(Json::Null)),
             ("hash", Json::str(self.hash.as_str())),

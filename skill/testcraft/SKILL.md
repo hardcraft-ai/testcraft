@@ -45,6 +45,16 @@ limits; you check the suite with `testcraft check` and show it to the user. Reco
 `designed-by  independent agent` (or the person) and a `requirements` line for each source. A test that needs
 the code to be understood (an internal register, a log line) is fine, but say so in its comment.
 
+**Except in a proof of concept.** When the user is trying an idea fast, or the suite has a `poc` line, develop
+and test from the code yourself, quickly, no subagent: a `poc  WHY` line at the top marks it. Comments still
+help. POC runs never make a unit "passed", and production and release runs refuse a POC suite.
+
+**From POC to the first production revision.** When the idea works and boards are going to be made, offer it:
+remove `poc`, add `revision  1`, and have a fresh agent design the tests from the requirements (above); the POC
+tests may hint at what to measure, the limits come from the requirements, stricter than the POC's. Finish with
+`testcraft check --strict SUITE.tc`: it must pass before `--stage production` runs. A changed test or limit later
+is the next revision.
+
 When the user asks for tests (the TestCraft view has a button that asks you), read the suite, the board, its
 firmware and libraries, and propose the missing tests (designed as an outsider, above): what each asks, its limit and where the limit comes from,
 its stage. Explain testing words when you use them; the user may be new to them. Write nothing into the suite

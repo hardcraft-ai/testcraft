@@ -128,10 +128,24 @@ pub struct UnitVerdict {
 
 /// Where a unit stands for an application: passed or failed by its latest run of that application's suite
 /// (production and burn-in count before CI), failures before it named, and other applications it was tested
-/// with said not to count.
+/// with said not to count. Proof-of-concept runs count only while there is nothing else, and never as a pass.
 pub fn unit_verdict(runs: &[&Json], app: &str) -> UnitVerdict {
     let s = |j: &Json, k: &str| j.get(k).and_then(Json::as_str).unwrap_or("").to_string();
+    let is_poc = |j: &Json| j.get("poc").and_then(Json::as_str).is_some();
     let mut mine: Vec<&&Json> = runs.iter().filter(|j| s(j, "tests_app") == app).collect();
+    if mine.iter().all(|j| is_poc(j)) && !mine.is_empty() {
+        mine.sort_by_key(|j| s(j, "start"));
+        let last = mine.last().unwrap();
+        return UnitVerdict {
+            verdict: format!(
+                "only proof-of-concept tests for {app}: {} at {} (written from the code, not a verified result)",
+                if s(last, "status") == "PASS" { "passed" } else { "failed" },
+                s(last, "start")
+            ),
+            ok: false,
+        };
+    }
+    mine.retain(|j| !is_poc(j));
     mine.sort_by_key(|j| s(j, "start"));
     let others: Vec<String> = {
         let mut v: Vec<String> = runs.iter().map(|j| s(j, "tests_app")).filter(|a| a != app).collect();
@@ -148,8 +162,9 @@ pub fn unit_verdict(runs: &[&Json], app: &str) -> UnitVerdict {
     let failed_before = mine.iter().filter(|j| s(j, "status") == "FAIL").count();
     let ok = s(last, "status") == "PASS";
     let mut v = format!(
-        "{} for {app}: {} at {}{}",
+        "{} for {app}{}: {} at {}{}",
         if ok { "passed" } else { "failed" },
+        last.get("revision").and_then(Json::as_str).map(|r| format!(" (tests revision {r})")).unwrap_or_default(),
         s(last, "stage"),
         s(last, "start"),
         last.get("station").and_then(Json::as_str).map(|st| format!(", station {st}")).unwrap_or_default()
@@ -187,6 +202,16 @@ mod tests {
             ("status", Json::str(status)),
             ("start", Json::str(t)),
         ])
+    }
+
+    #[test]
+    fn proof_of_concept_is_no_pass() {
+        let mut p = run("gate", "commit", "PASS", "2026-12-01T10:00:00Z");
+        p.set("poc", Json::str("first try"));
+        let v = unit_verdict(&[&p], "gate");
+        assert!(!v.ok && v.verdict.contains("proof-of-concept"), "{}", v.verdict);
+        let b = run("gate", "production", "PASS", "2026-12-02T10:00:00Z");
+        assert!(unit_verdict(&[&p, &b], "gate").ok);
     }
 
     #[test]
