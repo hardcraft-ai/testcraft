@@ -9,6 +9,13 @@
 //!
 //! The server keeps its state in `<org>/queue-state.json`. Web pages reach it through a web server that does
 //! the login and passes the user's name; agents and holds give the queue's token.
+//!
+//! Resources (a probe, a serial port, a meter) are named in the settings. One fixed to a bench belongs to
+//! it: the queue holds it for the bench all the time, so nothing outside the queue takes it, and a run on
+//! the bench has it. A shared one (no bench) is held for one run at a time, the run that needs it. The
+//! queue does not know how a resource is held: each names a command that holds it for as long as it runs
+//! (a lab's own reservation system, a lock file) and prints a line starting `held` once it has it. The
+//! queue stops the command (its process group) to let go, and starts it again if it ends by itself.
 
 use crate::http::{self, Request, Response};
 use crate::json::Json;
@@ -58,11 +65,32 @@ pub struct Kind {
     /// Run with `sh -c` in the checkout: TC_JOB, TC_ROUND, TC_ROUNDS, TC_REF, TC_STAGE, TC_OUT, TC_BENCH are set.
     pub command: String,
     pub stages: Vec<String>,
+    /// The resources it must have before it starts (named in the settings).
+    pub needs: Vec<String>,
+}
+
+#[derive(Clone)]
+pub struct Resource {
+    pub name: String,
+    pub what: String,
+    /// The bench it belongs to; none = shared, held for the run that needs it.
+    pub bench: Option<String>,
+    /// The command that holds it while it runs (`sh -c`); none = nothing to hold, it is only named.
+    pub hold: Option<String>,
+    /// Given to a run that has it, beside TC_RES_<NAME> (what it is).
+    pub env: Vec<(String, String)>,
+}
+
+impl Resource {
+    fn var(&self) -> String {
+        format!("TC_RES_{}", self.name.to_ascii_uppercase().replace(|c: char| !c.is_ascii_alphanumeric(), "_"))
+    }
 }
 
 pub struct Config {
     pub benches: Vec<Bench>,
     pub kinds: Vec<Kind>,
+    pub resources: Vec<Resource>,
 }
 
 impl Config {
@@ -76,6 +104,28 @@ impl Config {
             .iter()
             .map(|b| Bench { name: st(b, "name"), title: b.get("title").and_then(Json::as_str).unwrap_or(&st(b, "name")).to_string(), fixed: strs(b, "fixed") })
             .collect();
+        let mut resources: Vec<Resource> = vec![];
+        for r in j.get("resources").map(Json::as_arr).unwrap_or(&[]) {
+            let res = Resource {
+                name: st(r, "name"),
+                what: st(r, "what"),
+                bench: r.get("bench").and_then(Json::as_str).filter(|b| !b.is_empty()).map(String::from),
+                hold: r.get("hold").and_then(Json::as_str).filter(|b| !b.trim().is_empty()).map(String::from),
+                env: match r.get("env") {
+                    Some(Json::Obj(kv)) => kv.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect(),
+                    _ => vec![],
+                },
+            };
+            if res.name.is_empty() || resources.iter().any(|x| x.name == res.name) {
+                return Err(format!("{}: a resource needs a name of its own ({:?})", path.display(), res.name));
+            }
+            if let Some(b) = &res.bench {
+                if !benches.iter().any(|x| &x.name == b) {
+                    return Err(format!("{}: resource {} is for bench {b:?}, not among the benches", path.display(), res.name));
+                }
+            }
+            resources.push(res);
+        }
         let mut kinds = vec![];
         for k in j.get("kinds").map(Json::as_arr).unwrap_or(&[]) {
             let kind = Kind {
@@ -88,6 +138,7 @@ impl Config {
                 default_ref: k.get("ref").and_then(Json::as_str).map(String::from),
                 command: st(k, "command"),
                 stages: strs(k, "stages"),
+                needs: strs(k, "needs"),
             };
             if kind.id.is_empty() || kind.command.is_empty() || kind.agent.is_empty() {
                 return Err(format!("{}: kind {:?} needs id, agent and command", path.display(), kind.id));
@@ -100,7 +151,37 @@ impl Config {
         if benches.is_empty() {
             return Err(format!("{}: no benches", path.display()));
         }
-        Ok(Config { benches, kinds })
+        let cfg = Config { benches, kinds, resources };
+        for k in &cfg.kinds {
+            cfg.check_needs(&k.bench, &k.needs).map_err(|e| format!("{}: kind {}: {e}", path.display(), k.id))?;
+        }
+        Ok(cfg)
+    }
+
+    /// A run on `bench` can have these: each is the bench's own or shared.
+    pub fn check_needs(&self, bench: &str, needs: &[String]) -> Result<(), String> {
+        for n in needs {
+            match self.resources.iter().find(|r| &r.name == n) {
+                None => return Err(format!("no resource {n:?}")),
+                Some(r) if r.bench.as_deref().is_some_and(|b| b != bench) => {
+                    return Err(format!("{n} belongs to bench {}, not {bench}", r.bench.as_deref().unwrap_or("")))
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// What a run on `bench` that needs `needs` is given: the bench's resources and the shared ones it needs.
+    fn env_for(&self, bench: &str, needs: &[String]) -> Json {
+        let mut kv = vec![];
+        for r in self.resources.iter().filter(|r| r.bench.as_deref() == Some(bench) || needs.contains(&r.name)) {
+            kv.push((r.var(), Json::str(if r.what.is_empty() { r.name.as_str() } else { r.what.as_str() })));
+            for (k, v) in &r.env {
+                kv.push((k.clone(), Json::str(v.as_str())));
+            }
+        }
+        Json::Obj(kv)
     }
 }
 
@@ -140,6 +221,8 @@ struct Job {
     cancel: bool,
     ended: Option<f64>,
     results: Vec<Round>,
+    /// The resources it must have before it starts.
+    needs: Vec<String>,
 }
 
 impl Job {
@@ -171,6 +254,7 @@ impl Job {
             ("log", Json::Arr(self.log.iter().map(|l| Json::str(l.as_str())).collect())),
             ("cancel", Json::Bool(self.cancel)),
             ("ended", tf(self.ended)),
+            ("needs", Json::Arr(self.needs.iter().map(|n| Json::str(n.as_str())).collect())),
             (
                 "results",
                 Json::Arr(
@@ -230,6 +314,7 @@ impl Job {
                     ended: r.get("ended").and_then(Json::as_str).and_then(parse_iso).unwrap_or(0.0),
                 })
                 .collect(),
+            needs: strs(j, "needs"),
         })
     }
 
@@ -258,11 +343,32 @@ fn parse_iso(s: &str) -> Option<f64> {
     Some((days * 86400 + hh * 3600 + mm * 60 + ss) as f64)
 }
 
+/// Who a resource is held for.
+#[derive(Clone, PartialEq, Debug)]
+enum Owner {
+    Bench(String),
+    Job(u64),
+}
+
+/// A resource as the queue has it now.
+#[derive(Clone, Default)]
+struct Held {
+    owner: Option<Owner>,
+    held: bool,
+    /// Which start of the hold command this is, so a late line from an old one is not taken for the new.
+    run: u64,
+    /// The holding command's last line (or why it is not held).
+    line: String,
+    since: f64,
+}
+
 struct State {
     cfg: Config,
     jobs: Vec<Job>,
     next_id: u64,
     path: PathBuf,
+    /// By resource name, for those with a hold command.
+    res: std::collections::HashMap<String, Held>,
 }
 
 impl State {
@@ -313,13 +419,57 @@ impl State {
         changed
     }
 
-    /// The job whose turn it is on a bench: none while the bench is held.
-    fn head(&self, bench: &str) -> Option<usize> {
+    /// The job next in line on a bench, whether or not its resources are held yet: none while the bench is held.
+    fn next_in_line(&self, bench: &str) -> Option<usize> {
         if self.jobs.iter().any(|j| j.bench == bench && j.state == "running") {
             return None;
         }
         let t = now();
         self.jobs.iter().position(|j| j.bench == bench && j.state == "waiting" && j.not_before <= t)
+    }
+
+    /// The job whose turn it is on a bench: next in line, once what it needs is held for it.
+    fn head(&self, bench: &str) -> Option<usize> {
+        let i = self.next_in_line(bench)?;
+        let j = &self.jobs[i];
+        self.missing(j).is_none().then_some(i)
+    }
+
+    /// The first of what a job needs not yet held for it: its bench's own resources and the shared ones it
+    /// names (a resource without a hold command is always there).
+    fn missing(&self, j: &Job) -> Option<String> {
+        self.cfg
+            .resources
+            .iter()
+            .filter(|r| r.hold.is_some() && (r.bench.as_deref() == Some(j.bench.as_str()) || j.needs.contains(&r.name)))
+            .find(|r| {
+                let want = match &r.bench {
+                    Some(b) => Owner::Bench(b.clone()),
+                    None => Owner::Job(j.id),
+                };
+                self.res.get(&r.name).is_none_or(|h| !h.held || h.owner.as_ref() != Some(&want))
+            })
+            .map(|r| r.name.clone())
+    }
+
+    /// Who each resource with a hold command should be held for now: a bench's own, for the bench; a shared
+    /// one, for the running job that needs it, else for the first job next in line on a bench that needs it.
+    fn wanted(&self) -> Vec<(String, Option<Owner>)> {
+        let mut out = vec![];
+        let next: Vec<usize> = self.cfg.benches.iter().filter_map(|b| self.next_in_line(&b.name)).collect();
+        for r in self.cfg.resources.iter().filter(|r| r.hold.is_some()) {
+            let owner = match &r.bench {
+                Some(b) => Some(Owner::Bench(b.clone())),
+                None => self
+                    .jobs
+                    .iter()
+                    .find(|j| j.state == "running" && j.needs.contains(&r.name))
+                    .or_else(|| self.jobs.iter().enumerate().find(|(i, j)| next.contains(i) && j.needs.contains(&r.name)).map(|(_, j)| j))
+                    .map(|j| Owner::Job(j.id)),
+            };
+            out.push((r.name.clone(), owner));
+        }
+        out
     }
 
     fn start(&mut self, i: usize, by: &str) {
@@ -330,6 +480,17 @@ impl State {
         j.round_started = Some(t);
         j.beat = t;
         j.log.clear();
+        let (bench, needs) = (j.bench.clone(), j.needs.clone());
+        let has: Vec<String> = self
+            .cfg
+            .resources
+            .iter()
+            .filter(|r| r.bench.as_deref() == Some(bench.as_str()) || needs.contains(&r.name))
+            .map(|r| if r.what.is_empty() { r.name.clone() } else { format!("{} ({})", r.name, r.what) })
+            .collect();
+        if !has.is_empty() {
+            self.jobs[i].log.push(format!("-- has {}", has.join(", ")));
+        }
     }
 
     fn finish_round(&mut self, i: usize, status: &str, code: i64) {
@@ -390,10 +551,47 @@ impl State {
                     ("repo", Json::Bool(k.repo.is_some())),
                     ("ref", opt(&k.default_ref)),
                     ("stages", Json::Arr(k.stages.iter().map(|s| Json::str(s.as_str())).collect())),
+                    ("needs", Json::Arr(k.needs.iter().map(|s| Json::str(s.as_str())).collect())),
                 ])
             })
             .collect();
-        let open: Vec<Json> = self.jobs.iter().filter(|j| !j.finished()).map(|j| j.to_json(&self.cfg)).collect();
+        let resources: Vec<Json> = self
+            .cfg
+            .resources
+            .iter()
+            .map(|r| {
+                let h = self.res.get(&r.name).cloned().unwrap_or_default();
+                let owner = match &h.owner {
+                    Some(Owner::Bench(b)) => Json::str(format!("bench {b}")),
+                    Some(Owner::Job(id)) => Json::str(format!("#{id}")),
+                    None => Json::Null,
+                };
+                Json::obj(vec![
+                    ("name", Json::str(r.name.as_str())),
+                    ("what", Json::str(r.what.as_str())),
+                    ("bench", opt(&r.bench)),
+                    ("hold", Json::Bool(r.hold.is_some())),
+                    ("held", Json::Bool(r.hold.is_none() || h.held)),
+                    ("owner", owner),
+                    ("line", Json::str(h.line.as_str())),
+                    ("since", if h.since > 0.0 { Json::str(iso(h.since)) } else { Json::Null }),
+                ])
+            })
+            .collect();
+        let open: Vec<Json> = self
+            .jobs
+            .iter()
+            .filter(|j| !j.finished())
+            .map(|j| {
+                let mut x = j.to_json(&self.cfg);
+                if j.state == "waiting" {
+                    if let Some(m) = self.missing(j) {
+                        x.set("waits_for", Json::str(m));
+                    }
+                }
+                x
+            })
+            .collect();
         let mut done: Vec<&Job> = self.jobs.iter().filter(|j| j.finished()).collect();
         done.sort_by(|a, b| b.ended.unwrap_or(0.0).total_cmp(&a.ended.unwrap_or(0.0)));
         Json::obj(vec![
@@ -402,6 +600,7 @@ impl State {
             ("updated", Json::str(iso(now()))),
             ("benches", Json::Arr(benches)),
             ("kinds", Json::Arr(kinds)),
+            ("resources", Json::Arr(resources)),
             ("jobs", Json::Arr(open)),
             ("recent", Json::Arr(done.iter().take(40).map(|j| j.to_json(&self.cfg)).collect())),
         ])
@@ -439,7 +638,7 @@ impl Server {
                 j.beat = j.beat.max(t);
             }
         }
-        Server { st: Mutex::new(State { cfg, jobs, next_id, path }), cv: Condvar::new(), token, web_from, org: org.to_string(), site: None }
+        Server { st: Mutex::new(State { cfg, jobs, next_id, path, res: Default::default() }), cv: Condvar::new(), token, web_from, org: org.to_string(), site: None }
     }
 
     /// Who asks: a person through the web server's login, or a program with the queue's token.
@@ -489,6 +688,10 @@ impl Server {
                 if !s.cfg.benches.iter().any(|b| b.name == bench) {
                     return bad(400, &format!("no bench {bench:?}"));
                 }
+                let needs = strs(&body, "needs");
+                if let Err(e) = s.cfg.check_needs(&bench, &needs) {
+                    return bad(400, &e);
+                }
                 let id = s.next_id;
                 s.next_id += 1;
                 let t = now();
@@ -518,6 +721,7 @@ impl Server {
                     cancel: false,
                     ended: None,
                     results: vec![],
+                    needs,
                 });
                 let j = s.jobs.last().unwrap().to_json(&s.cfg);
                 self.changed(&s);
@@ -666,6 +870,7 @@ impl Server {
             cancel: false,
             ended: None,
             results: vec![],
+            needs: k.needs.clone(),
         });
         let j = s.jobs.last().unwrap().to_json(&s.cfg);
         self.changed(&s);
@@ -690,6 +895,12 @@ impl Server {
                 let mut j = s.jobs[i].to_json(&s.cfg);
                 let ahead = s.jobs[..i].iter().filter(|x| x.bench == s.jobs[i].bench && !x.finished()).count();
                 j.set("ahead", Json::Num(ahead as f64));
+                if s.jobs[i].state == "waiting" {
+                    if let Some(m) = s.missing(&s.jobs[i]) {
+                        j.set("waits_for", Json::str(m));
+                    }
+                }
+                j.set("env", s.cfg.env_for(&s.jobs[i].bench, &s.jobs[i].needs));
                 return Response::json(200, j.write());
             }
             s = self.cv.wait_timeout(s, Duration::from_secs_f64(left.min(5.0))).unwrap().0;
@@ -712,6 +923,7 @@ impl Server {
                 j.set("command", Json::str(k.command.as_str()));
                 j.set("repo", opt(&k.repo));
                 j.set("round", Json::Num((s.jobs[i].done + 1) as f64));
+                j.set("env", s.cfg.env_for(&b, &s.jobs[i].needs));
                 self.changed(&s);
                 return Response::json(200, j.write());
             }
@@ -734,6 +946,152 @@ impl Server {
     }
 }
 
+/// A hold command the queue runs.
+struct Holding {
+    owner: Owner,
+    child: std::process::Child,
+    /// Kept open: a hold command may end when it closes (the queue has gone).
+    _stdin: Option<std::process::ChildStdin>,
+}
+
+/// Stops a hold command and waits for it (killed if it does not end in 10 s).
+fn let_go(mut c: std::process::Child) -> String {
+    stop(&c);
+    for _ in 0..100 {
+        if let Ok(Some(s)) = c.try_wait() {
+            return format!("exit {}", s.code().map(|c| c.to_string()).unwrap_or("by signal".into()));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    #[cfg(unix)]
+    {
+        let _ = std::process::Command::new("kill").arg("-KILL").arg(format!("-{}", c.id())).status();
+    }
+    let _ = c.kill();
+    let _ = c.wait();
+    "killed".into()
+}
+
+impl Server {
+    fn note(&self, s: &mut State, owner: &Owner, line: String) {
+        if let Owner::Job(id) = owner {
+            if let Some(j) = s.jobs.iter_mut().find(|j| j.id == *id) {
+                j.log.push(line);
+            }
+        }
+    }
+
+    /// Keeps each resource held for whom it should be, for as long as the queue runs.
+    fn keep_resources(self: &Arc<Self>) {
+        let mut holding: std::collections::HashMap<String, Holding> = Default::default();
+        let mut not_before: std::collections::HashMap<String, f64> = Default::default();
+        let mut runs: u64 = 0;
+        loop {
+            let (wanted, cmds) = {
+                let s = self.st.lock().unwrap();
+                (s.wanted(), s.cfg.resources.iter().filter_map(|r| r.hold.clone().map(|h| (r.name.clone(), (h, r.bench.clone())))).collect::<std::collections::HashMap<_, _>>())
+            };
+            for (name, owner) in wanted {
+                // Ended by itself: not held; started again after a while if still wanted.
+                if let Some(h) = holding.get_mut(&name) {
+                    if let Ok(Some(e)) = h.child.try_wait() {
+                        let h = holding.remove(&name).unwrap();
+                        let mut s = self.st.lock().unwrap();
+                        let r = s.res.entry(name.clone()).or_default();
+                        let line = format!("the hold ended (exit {}): {}", e.code().map(|c| c.to_string()).unwrap_or("by signal".into()), r.line);
+                        r.held = false;
+                        r.line = line.clone();
+                        self.note(&mut s, &h.owner, format!("-- {name}: {line}"));
+                        not_before.insert(name.clone(), now() + 15.0);
+                        self.changed(&s);
+                    }
+                }
+                if holding.get(&name).is_some_and(|h| Some(&h.owner) != owner.as_ref()) {
+                    let h = holding.remove(&name).unwrap();
+                    let how = let_go(h.child);
+                    let mut s = self.st.lock().unwrap();
+                    let r = s.res.entry(name.clone()).or_default();
+                    *r = Held { line: format!("let go ({how})"), since: now(), ..Default::default() };
+                    self.note(&mut s, &h.owner, format!("-- {name} let go"));
+                    self.changed(&s);
+                }
+                let Some(owner) = owner else { continue };
+                if holding.contains_key(&name) || not_before.get(&name).is_some_and(|t| *t > now()) {
+                    continue;
+                }
+                let Some((cmd, bench)) = cmds.get(&name) else { continue };
+                runs += 1;
+                let run = runs;
+                let (job, bench) = {
+                    let s = self.st.lock().unwrap();
+                    match &owner {
+                        Owner::Bench(b) => (None, b.clone()),
+                        Owner::Job(id) => (s.jobs.iter().find(|j| j.id == *id).cloned(), bench.clone().unwrap_or_default()),
+                    }
+                };
+                let bench = job.as_ref().map(|j| j.bench.clone()).unwrap_or(bench);
+                let mut c = std::process::Command::new("sh");
+                c.arg("-c")
+                    .arg(cmd)
+                    .env("TC_RES_NAME", &name)
+                    .env("TC_BENCH", &bench)
+                    .env("TC_RES_FOR", match &job {
+                        Some(j) => format!("#{} {} ({})", j.id, j.what, j.who),
+                        None => format!("bench {bench}"),
+                    })
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped());
+                if let Some(j) = &job {
+                    c.env("TC_JOB", j.id.to_string());
+                }
+                group(&mut c);
+                let mut s = self.st.lock().unwrap();
+                match c.spawn() {
+                    Ok(mut child) => {
+                        for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>)].into_iter().flatten() {
+                            let me = self.clone();
+                            let name = name.clone();
+                            std::thread::spawn(move || {
+                                use std::io::BufRead;
+                                for l in std::io::BufReader::new(pipe).lines().map_while(Result::ok) {
+                                    let l = l.trim().to_string();
+                                    if l.is_empty() {
+                                        continue;
+                                    }
+                                    let mut s = me.st.lock().unwrap();
+                                    let Some(r) = s.res.get_mut(&name) else { continue };
+                                    if r.run != run {
+                                        break;
+                                    }
+                                    r.line = l.chars().take(300).collect();
+                                    if l.starts_with("held") && !r.held {
+                                        r.held = true;
+                                        r.since = now();
+                                        let o = r.owner.clone();
+                                        if let Some(o) = o {
+                                            me.note(&mut s, &o, format!("-- {name} held: {l}"));
+                                        }
+                                        me.changed(&s);
+                                    }
+                                }
+                            });
+                        }
+                        s.res.insert(name.clone(), Held { owner: Some(owner.clone()), held: false, run, line: "holding…".into(), since: now() });
+                        holding.insert(name.clone(), Holding { owner, _stdin: child.stdin.take(), child });
+                    }
+                    Err(e) => {
+                        s.res.insert(name.clone(), Held { owner: Some(owner), line: format!("sh: {e}"), since: now(), ..Default::default() });
+                        not_before.insert(name.clone(), now() + 15.0);
+                    }
+                }
+                self.changed(&s);
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+}
+
 pub fn serve(org: &str, listen: &str, token: String, web_from: Vec<IpAddr>, site: Option<PathBuf>) -> Result<(), String> {
     let cfg_path = crate::history::dir(org).join("queue.json");
     let cfg = Config::load(&cfg_path)?;
@@ -746,6 +1104,8 @@ pub fn serve(org: &str, listen: &str, token: String, web_from: Vec<IpAddr>, site
         std::thread::sleep(Duration::from_secs(5));
         t.tick();
     });
+    let k = srv.clone();
+    std::thread::spawn(move || k.keep_resources());
     println!("testcraft queue: {} bench(es), {} kind(s) of run, on http://{listen}", n.0, n.1);
     let h = srv.clone();
     http::serve(listen, move |r| h.handle(r))
@@ -793,8 +1153,13 @@ fn stop(child: &std::process::Child) {
 }
 
 /// Waits for the bench, runs `cmd` holding it, and lets go: the command's exit code.
-pub fn hold(c: &Client, bench: &str, what: &str, gitref: Option<&str>, cmd: &[String]) -> Result<i32, String> {
-    let mut req = Json::obj(vec![("bench", Json::str(bench)), ("what", Json::str(what)), ("who", Json::str(c.who.as_str()))]);
+pub fn hold(c: &Client, bench: &str, what: &str, gitref: Option<&str>, needs: &[String], cmd: &[String]) -> Result<i32, String> {
+    let mut req = Json::obj(vec![
+        ("bench", Json::str(bench)),
+        ("what", Json::str(what)),
+        ("who", Json::str(c.who.as_str())),
+        ("needs", Json::Arr(needs.iter().map(|n| Json::str(n.as_str())).collect())),
+    ]);
     if let Some(g) = gitref {
         req.set("ref", Json::str(g));
     }
@@ -802,6 +1167,8 @@ pub fn hold(c: &Client, bench: &str, what: &str, gitref: Option<&str>, cmd: &[St
     let id = j.get("id").and_then(Json::as_f64).ok_or("the queue gave no job id")? as u64;
     eprintln!("testcraft hold: #{id} on {bench}, waiting for the bench");
     let mut last_ahead = -1.0;
+    let mut last_wait = String::new();
+    let env;
     loop {
         let (_, j) = match c.call("GET", &format!("/api/jobs/{id}?wait=25"), None, 40) {
             Ok(x) => x,
@@ -812,12 +1179,20 @@ pub fn hold(c: &Client, bench: &str, what: &str, gitref: Option<&str>, cmd: &[St
             }
         };
         match j.get("state").and_then(Json::as_str).unwrap_or("") {
-            "running" => break,
+            "running" => {
+                env = j.get("env").cloned().unwrap_or(Json::obj(vec![]));
+                break;
+            }
             "waiting" => {
                 let a = j.get("ahead").and_then(Json::as_f64).unwrap_or(0.0);
                 if a != last_ahead {
                     eprintln!("testcraft hold: #{id}: {a} ahead");
                     last_ahead = a;
+                }
+                let w = st(&j, "waits_for");
+                if a == 0.0 && !w.is_empty() && w != last_wait {
+                    eprintln!("testcraft hold: #{id}: waiting for {w}");
+                    last_wait = w;
                 }
             }
             s => return Err(format!("#{id} is {s} before it got the bench")),
@@ -826,6 +1201,7 @@ pub fn hold(c: &Client, bench: &str, what: &str, gitref: Option<&str>, cmd: &[St
     eprintln!("testcraft hold: #{id} has {bench}: {}", cmd.join(" "));
     let mut command = std::process::Command::new(&cmd[0]);
     command.args(&cmd[1..]).env("TC_JOB", id.to_string()).env("TC_BENCH", bench);
+    set_env(&mut command, &env);
     group(&mut command);
     let mut child = command.spawn().map_err(|e| format!("{}: {e}", cmd[0]))?;
     let code = beat_until_done(c, id, &mut child, None)?;
@@ -833,6 +1209,17 @@ pub fn hold(c: &Client, bench: &str, what: &str, gitref: Option<&str>, cmd: &[St
     let _ = c.call("POST", &format!("/api/jobs/{id}/done"), Some(&Json::obj(vec![("status", Json::str(status)), ("code", Json::Num(code as f64))])), 20);
     eprintln!("testcraft hold: #{id} let go of {bench} ({status}, exit {code})");
     Ok(code)
+}
+
+/// The resources' variables the queue gives a run.
+fn set_env(c: &mut std::process::Command, env: &Json) {
+    if let Json::Obj(kv) = env {
+        for (k, v) in kv {
+            if let Some(v) = v.as_str() {
+                c.env(k, v);
+            }
+        }
+    }
 }
 
 /// Tells the queue the run is alive every 10 s (with its last lines), stops it when asked; its exit code.
@@ -960,6 +1347,12 @@ fn run_job(c: &Client, name: &str, work: &Path, org: Option<&str>, job: &Json, i
         }
         None => base.clone(),
     };
+    if let Some(Json::Obj(kv)) = job.get("env") {
+        let has: Vec<String> = kv.iter().filter(|(k, _)| k.starts_with("TC_RES_")).filter_map(|(_, v)| v.as_str().map(String::from)).collect();
+        if !has.is_empty() {
+            say(format!("-- has {}", has.join(", ")));
+        }
+    }
     let mut command = std::process::Command::new("sh");
     command
         .arg("-c")
@@ -975,6 +1368,7 @@ fn run_job(c: &Client, name: &str, work: &Path, org: Option<&str>, job: &Json, i
         .env("TC_AGENT", name)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
+    set_env(&mut command, job.get("env").unwrap_or(&Json::Null));
     group(&mut command);
     let mut child = command.spawn().map_err(|e| format!("sh: {e}"))?;
     let mut readers = vec![];
@@ -1042,7 +1436,11 @@ mod tests {
 
     fn cfg() -> Config {
         Config {
-            benches: vec![Bench { name: "b".into(), title: "B".into(), fixed: vec![] }],
+            benches: vec![Bench { name: "b".into(), title: "B".into(), fixed: vec![] }, Bench { name: "c".into(), title: "C".into(), fixed: vec![] }],
+            resources: vec![
+                Resource { name: "probe".into(), what: "the probe".into(), bench: Some("b".into()), hold: Some("true".into()), env: vec![("SN".into(), "1".into())] },
+                Resource { name: "meter".into(), what: "a meter".into(), bench: None, hold: Some("true".into()), env: vec![] },
+            ],
             kinds: vec![Kind {
                 id: "k".into(),
                 bench: "b".into(),
@@ -1053,20 +1451,53 @@ mod tests {
                 default_ref: None,
                 command: "true".into(),
                 stages: vec![],
+                needs: vec![],
             }],
         }
+    }
+
+    fn job(id: u64, bench: &str, needs: &[&str]) -> Job {
+        let j = format!(r#"{{"id":{id},"bench":"{bench}","state":"waiting","needs":[{}]}}"#, needs.iter().map(|n| format!("{n:?}")).collect::<Vec<_>>().join(","));
+        Job::from_json(&Json::parse(&j).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_run_waits_for_what_it_needs() {
+        let mut s = State { cfg: cfg(), jobs: vec![job(1, "b", &["probe", "meter"]), job(2, "c", &["meter"])], next_id: 3, path: std::env::temp_dir().join("tcq-unused.json"), res: Default::default() };
+        assert!(s.cfg.check_needs("c", &["probe".into()]).is_err(), "another bench's resource");
+        assert!(s.cfg.check_needs("c", &["meter".into()]).is_ok());
+        // The bench's own is held for the bench; the shared one for the first job in line that needs it.
+        let w = s.wanted();
+        assert_eq!(w, vec![("probe".into(), Some(Owner::Bench("b".into()))), ("meter".into(), Some(Owner::Job(1)))]);
+        assert_eq!(s.head("b"), None, "nothing held yet");
+        assert_eq!(s.missing(&s.jobs[0]).as_deref(), Some("probe"));
+        s.res.insert("probe".into(), Held { owner: Some(Owner::Bench("b".into())), held: true, ..Default::default() });
+        s.res.insert("meter".into(), Held { owner: Some(Owner::Job(1)), held: true, ..Default::default() });
+        assert_eq!(s.head("b"), Some(0));
+        assert_eq!(s.head("c"), None, "the meter is held for #1");
+        s.start(0, "a");
+        assert_eq!(s.wanted()[1].1, Some(Owner::Job(1)), "kept while #1 runs");
+        s.finish_round(0, "PASS", 0);
+        assert_eq!(s.wanted()[1].1, Some(Owner::Job(2)), "then #2's turn");
+        let env = s.cfg.env_for("b", &["meter".into()]);
+        assert_eq!(env.get("TC_RES_PROBE").and_then(Json::as_str), Some("the probe"));
+        assert_eq!(env.get("SN").and_then(Json::as_str), Some("1"));
+        assert_eq!(env.get("TC_RES_METER").and_then(Json::as_str), Some("a meter"));
+        assert!(s.cfg.env_for("c", &[]).get("TC_RES_PROBE").is_none());
     }
 
     #[test]
     fn one_at_a_time_and_a_series_keeps_its_place() {
         let dir = std::env::temp_dir().join(format!("tcq-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut s = State { cfg: cfg(), jobs: vec![], next_id: 1, path: dir.join("s.json") };
-        let srv = Server { st: Mutex::new(State { cfg: cfg(), jobs: vec![], next_id: 1, path: dir.join("s.json") }), cv: Condvar::new(), token: "t".into(), web_from: vec![], org: "x".into(), site: None };
+        let mut s = State { cfg: cfg(), jobs: vec![], next_id: 1, path: dir.join("s.json"), res: Default::default() };
+        let srv = Server { st: Mutex::new(State { cfg: cfg(), jobs: vec![], next_id: 1, path: dir.join("s.json"), res: Default::default() }), cv: Condvar::new(), token: "t".into(), web_from: vec![], org: "x".into(), site: None };
         let r = srv.add(&Json::parse(r#"{"kind":"k","rounds":2}"#).unwrap(), "ari");
         assert_eq!(r.status, 200);
         srv.add(&Json::parse(r#"{"kind":"k"}"#).unwrap(), "arik");
         std::mem::swap(&mut s, &mut srv.st.lock().unwrap());
+        assert_eq!(s.head("b"), None, "the bench's probe is not held yet");
+        s.res.insert("probe".into(), Held { owner: Some(Owner::Bench("b".into())), held: true, ..Default::default() });
         assert_eq!(s.head("b"), Some(0));
         s.start(0, "a");
         assert_eq!(s.head("b"), None, "a held bench has no next");

@@ -16,6 +16,7 @@
   h2 { font-size: 16px; margin: 28px 0 8px; }
   .gen, .dim { color: var(--dim); }
   .gen { font-size: 12px; }
+  .res { margin-top: 6px; font-size: 13px; } .res > div { margin: 2px 0; } .card .res b { display: inline; } .res .ok, .res .bad { font-weight: 400; }
   table { border-collapse: collapse; width: 100%; background: #fff; }
   th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
   th { background: #ececec; font-weight: 600; }
@@ -413,8 +414,11 @@ function drawQueue(box) {
       j ? el("div", {}, roundsMarks(j), " ", stopButton(j, j.kind ? "stop" : "let go")) : null,
       j && j.log && j.log.length ? el("details", { "data-id": "b" + j.id, open: openDetails.has("b" + j.id) }, el("summary", { class: "dim", text: "last lines" }),
         el("pre", { class: "tail", text: j.log.join("\n") })) : null,
+      resList((Q.resources || []).filter(r => r.bench === b.name)),
       b.fixed && b.fixed.length ? el("div", { class: "dim", text: "fixed: " + b.fixed.join(", ") }) : null);
   })));
+  const shared = (Q.resources || []).filter(r => !r.bench);
+  if (shared.length) st.append(el("h3", { text: "Shared resources" }), resList(shared, true));
   const waiting = Q.jobs.filter(j => j.state === "waiting");
   st.append(el("h3", { text: "Queue" }));
   if (!waiting.length) st.append(el("div", { class: "empty", text: "Nothing waits." }));
@@ -424,7 +428,8 @@ function drawQueue(box) {
       el("td", { text: (Q.benches.find(b => b.name === j.bench) || {}).title || j.bench }), el("td", { class: "mono", text: j.ref || "" }),
       el("td", {}, j.kind ? (j.rounds === 0 ? `${j.done} done, until stopped` : `${j.done}/${j.rounds}`) : "hold",
         j.interval_s ? el("div", { class: "dim", text: `pause ${Math.round(j.interval_s / 60)} min` + (new Date(j.not_before) > Date.now() ? `, next in ${ago(new Date(2 * Date.now() - new Date(j.not_before)).toISOString())}` : "") }) : null),
-      el("td", { text: j.who }), el("td", { class: "t", text: ago(j.added) }), el("td", {}, stopButton(j, "remove")))))));
+      el("td", { text: j.who }), el("td", { class: "t" }, ago(j.added), j.waits_for ? el("div", { class: "dim", text: "for " + j.waits_for }) : null),
+      el("td", {}, stopButton(j, "remove")))))));
   st.append(el("h3", { text: "Finished" }));
   if (!Q.recent.length) st.append(el("div", { class: "empty", text: "Nothing has run through the queue yet." }));
   else st.append(el("div", { class: "scroll" }, el("table", {}, el("tr", {}, ["#", "What", "", "Rounds", "Ref", "By", "Ended", ""].map(h => el("th", { text: h }))),
@@ -436,6 +441,15 @@ function drawQueue(box) {
       el("td", {}, j.kind ? againButton({ kind: j.kind, ref: j.ref || "", stage: j.stage || "", rounds: j.rounds, interval_s: j.interval_s,
         stop_on_fail: j.stop_on_fail, note: `again: #${j.id}` + (j.note ? ` (${j.note})` : "") }) : null))))));
   st.append(el("div", { class: "gen", text: `Queue ${ago(Q.updated)} old · every 5 s` }));
+}
+// A bench's resources (or the shared ones): held or not, for whom, and the holding command's last line.
+function resList(rs, owner) {
+  if (!rs.length) return null;
+  return el("div", { class: "res" }, rs.map(r => el("div", { title: r.line || "" },
+    el("span", { class: r.held ? "ok" : r.owner ? "bad" : "dim", text: r.held ? "● " : "○ " }), el("b", { text: r.name }),
+    r.what ? el("span", { class: "dim", text: " " + r.what }) : null,
+    owner ? el("span", { class: "dim", text: r.owner ? " · " + r.owner : " · free" }) : null,
+    r.hold && r.owner && !r.held ? el("div", { class: "dim", text: r.line || "not held yet" }) : null)));
 }
 window.addEventListener("hashchange", () => { draw(); scrollTo(0, 0); });
 load().then(loadNow);

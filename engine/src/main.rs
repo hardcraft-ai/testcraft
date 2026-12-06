@@ -56,9 +56,13 @@ The benches' queue (one run at a time on each bench, whoever asks; benches and k
       the queue's server (default 127.0.0.1:3095). People reach it through a web server that does the login and
       passes their name (X-Authentik-Username) from a --web-from address; programs give the queue's token.
       --site: serves the pages `testcraft web DIR` made beside the API, for a queue with no web server in front.
-  testcraft hold --bench NAME [--what TEXT] [--ref REF] -- COMMAND..
+  testcraft hold --bench NAME [--needs RES,..] [--what TEXT] [--ref REF] -- COMMAND..
       waits for the bench in the queue, runs COMMAND holding it, and lets go: COMMAND's exit code. For CI jobs
-      and runs by hand, so they never meet another run on the bench.
+      and runs by hand, so they never meet another run on the bench. --needs: shared resources it must have too.
+      COMMAND gets TC_JOB, TC_BENCH and each resource's TC_RES_<NAME> and its variables.
+  Resources (queue.json \"resources\"): a probe, a port, a meter, by name; fixed to a bench (held for it all the
+      time, so nothing outside the queue takes it) or shared (held for the run that needs it; kinds say \"needs\").
+      Each names a command that holds it while it runs and prints a line starting `held`; docs/queue.md.
   testcraft agent --name NAME [--work DIR] [--org ORG]
       runs the kinds of run given to NAME in queue.json, as they come: once or as a series, each from a
       checkout at the ref asked, what they measure into the history. DIR: ~/TestCraft/agent.
@@ -628,7 +632,8 @@ fn cmd_hold(a: &Args) -> Result<i32, String> {
     }
     let c = queue_client(a)?;
     let what = a.one("what").map(String::from).unwrap_or(a.rest.join(" "));
-    testcraft::queue::hold(&c, bench, &what, a.one("ref"), &a.rest)
+    let needs: Vec<String> = a.one("needs").unwrap_or("").split(',').map(str::trim).filter(|x| !x.is_empty()).map(String::from).collect();
+    testcraft::queue::hold(&c, bench, &what, a.one("ref"), &needs, &a.rest)
 }
 
 fn cmd_agent(a: &Args) -> Result<i32, String> {
