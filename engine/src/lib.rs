@@ -10,9 +10,11 @@ pub mod history;
 pub mod json;
 pub mod limit;
 pub mod report;
+pub mod robot;
 pub mod run;
 pub mod suite;
 pub mod time;
+pub mod xml;
 
 use std::path::PathBuf;
 

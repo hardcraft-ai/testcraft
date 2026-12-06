@@ -52,6 +52,19 @@ pub struct StepResult {
     pub line: usize,
     pub start: String,
     pub ms: u64,
+    /// Steps inside this one (a keyword made of keywords, a loop's rounds).
+    pub children: Vec<StepResult>,
+}
+
+impl StepResult {
+    /// This step and every step inside it, depth first.
+    pub fn walk(&self) -> Vec<&StepResult> {
+        let mut v = vec![self];
+        for c in &self.children {
+            v.extend(c.walk());
+        }
+        v
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -215,6 +228,7 @@ impl<'a> Runner<'a> {
             line: st.line,
             start,
             ms: 0,
+            children: vec![],
         };
         let out = (|| -> Result<Option<String>, String> {
             let args: Vec<String> = st.args.iter().map(|a| self.subst(a)).collect::<Result<_, _>>()?;
@@ -461,6 +475,9 @@ fn step_json(s: &StepResult) -> Json {
     }
     if !s.log.is_empty() {
         j.set("log", Json::Arr(s.log.iter().map(|l| Json::str(l.as_str())).collect()));
+    }
+    if !s.children.is_empty() {
+        j.set("steps", Json::Arr(s.children.iter().map(step_json).collect()));
     }
     j
 }

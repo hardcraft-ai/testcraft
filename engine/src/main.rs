@@ -19,6 +19,10 @@ Running a suite
       name has WORD. The run goes to the organisation's history when there is one (testcraft init).
       Exit code: the number of failed tests (at most 250), 251 when the suite cannot be run.
   testcraft check SUITE.tc..             read the suites and say what is wrong, nothing is run
+  testcraft import OUTPUT.xml.. [--tests APP] [--stage S] [--unit ID | --unit-var NAME] [--station NAME]
+                [--set NAME=VALUE].. [--out DIR] [--org ORG] [--no-history]
+      Robot Framework runs into the history and the TestCraft pages (report.html, log.html beside each
+      output.xml, or in DIR). --unit-var: the variable whose logged value is the unit's id.
   testcraft keywords [SUITE.tc]          the built-in keywords, and the suite's libraries
 
 History (one per organisation in ~/TestCraft/<org>, TESTCRAFT_HOME to move it)
@@ -152,6 +156,56 @@ fn cmd_run(a: &Args) -> Result<i32, String> {
     Ok(failed.min(250) as i32)
 }
 
+fn cmd_import(a: &Args) -> Result<i32, String> {
+    if a.pos.len() < 2 {
+        return Err("testcraft import OUTPUT.xml..".into());
+    }
+    let stage = a.one("stage").unwrap_or("ci").to_string();
+    if !STAGES.contains(&stage.as_str()) {
+        return Err(format!("--stage {stage}: one of {}", STAGES.join(", ")));
+    }
+    let mut inputs = vec![];
+    for kv in a.all("set") {
+        let (k, v) = kv.split_once('=').ok_or(format!("--set {kv}: NAME=VALUE"))?;
+        inputs.push((k.to_string(), v.to_string()));
+    }
+    let opt = testcraft::robot::Import {
+        tests_app: a.one("tests").map(String::from),
+        stage,
+        station: a.one("station").map(String::from),
+        unit: a.one("unit").map(String::from),
+        unit_var: a.one("unit-var").map(String::from),
+        inputs,
+    };
+    let org = if a.flag("no-history") { None } else { a.org().ok() };
+    let several = a.pos.len() > 2;
+    let mut failed = 0;
+    for p in &a.pos[1..] {
+        let text = std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?;
+        let r = testcraft::robot::import(&text, p, &opt)?;
+        let out = match a.one("out") {
+            Some(o) if several => PathBuf::from(o).join(Path::new(p).parent().and_then(|d| d.file_name()).unwrap_or_default()),
+            Some(o) => PathBuf::from(o),
+            None => Path::new(p).parent().map(|d| d.join("testcraft")).unwrap_or(PathBuf::from("testcraft")),
+        };
+        report::write_all(&r, &out)?;
+        let (ps, f, s) = r.counts();
+        println!("{p}: {} {} ({ps} passed, {f} failed, {s} skipped){} -> {}", r.suite, r.status.word(),
+            r.unit.as_ref().map(|u| format!(", unit {u}")).unwrap_or_default(), out.join("report.html").display());
+        if r.status == Status::Fail {
+            failed += 1;
+        }
+        if let Some(org) = &org {
+            let full = std::fs::canonicalize(&out).unwrap_or(out.clone());
+            history::append(org, &history::record(&r, Some(&full)))?;
+        }
+    }
+    if let Some(org) = &org {
+        println!("History: {org} ({} run(s) added)", a.pos.len() - 1);
+    }
+    Ok(failed.min(250))
+}
+
 fn cmd_check(a: &Args) -> Result<i32, String> {
     if a.pos.len() < 2 {
         return Err("testcraft check SUITE.tc..".into());
@@ -271,6 +325,7 @@ fn main() {
     let res = match a.pos.first().map(String::as_str) {
         Some("run") => cmd_run(&a),
         Some("check") => cmd_check(&a),
+        Some("import") => cmd_import(&a),
         Some("keywords") => cmd_keywords(&a),
         Some("runs") => cmd_runs(&a),
         Some("unit") => cmd_unit(&a),

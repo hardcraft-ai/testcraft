@@ -41,7 +41,8 @@ pub fn junit(r: &RunResult) -> String {
                 let detail: Vec<String> = t
                     .steps
                     .iter()
-                    .filter(|s| s.status == Status::Fail)
+                    .flat_map(|s| s.walk())
+                    .filter(|s| s.status == Status::Fail && s.children.iter().all(|c| c.status != Status::Fail))
                     .map(|s| format!("line {}: {} {}: {}", s.line, s.keyword, s.args.join("  "), s.message))
                     .collect();
                 o += &format!(

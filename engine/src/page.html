@@ -34,6 +34,8 @@
   details.PASS-b { border-left-color: var(--pass); } details.FAIL-b { border-left-color: var(--fail); } details.SKIP-b { border-left-color: #d9c200; }
   details > summary { cursor: pointer; padding: 5px 9px; list-style-position: inside; }
   details > div { padding: 2px 10px 8px 26px; }
+  details.sub { margin: 2px 0; border-width: 1px 1px 1px 3px; }
+  details.sub > div { padding: 0 6px 4px 10px; }
   .st { display: grid; grid-template-columns: 52px minmax(180px, 1fr) minmax(120px, 0.8fr) 70px; gap: 8px; padding: 3px 0; border-top: 1px dashed #e4e4e4; }
   .st:first-child { border-top: 0; }
   .kw { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; word-break: break-word; }
@@ -123,7 +125,7 @@ app.append(el("h2", { text: "Test statistics" }), stat);
 
 // Measurements: every check, the values a unit's history is made of
 const checks = [];
-const collect = (where, steps) => steps.forEach(s => s.check && checks.push([where, s]));
+const collect = (where, steps) => steps.forEach(s => { if (s.check) checks.push([where, s]); if (s.steps) collect(where, s.steps); });
 collect("setup", R.setup);
 R.tests.forEach(t => collect(t.name, t.steps));
 collect("teardown", R.teardown);
@@ -144,6 +146,15 @@ function stepRow(s) {
     el("span", { class: "val", text: s.value != null ? "→ " + s.value : "" }), el("span", { class: "n dim", text: dur(s.ms) }));
   if (s.message) d.append(el("div", { class: "msg" + (s.status === "FAIL" ? " FAILm" : ""), text: s.message }));
   if (s.log && s.log.length) d.append(el("div", { class: "lg", text: s.log.join("\n") }));
+  if (s.steps && s.steps.length) {
+    const inner = el("details", { class: "sub " + s.status + "-b" });
+    if (s.status === "FAIL") inner.open = true;
+    inner.append(el("summary", { class: "dim", text: `${s.steps.length} step(s) inside` }));
+    const body = el("div", {});
+    s.steps.forEach(c => body.append(stepRow(c)));
+    inner.append(body);
+    d.append(el("div", { class: "msg" }, inner));
+  }
   return d;
 }
 function block(title, status, ms, steps, open, extra) {

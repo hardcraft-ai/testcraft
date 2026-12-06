@@ -48,6 +48,7 @@ pub fn record(r: &RunResult, out: Option<&Path>) -> Json {
             let checks: Vec<Json> = t
                 .steps
                 .iter()
+                .flat_map(|s| s.walk())
                 .filter_map(|s| {
                     let c = s.check.as_ref()?;
                     let mut cj = Json::obj(vec![

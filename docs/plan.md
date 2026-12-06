@@ -52,6 +52,11 @@ Three ways, chosen per suite and per library, not once for a whole organisation:
    TestCraft pages, and a small Robot library gives Robot suites TestCraft's `check` with limits and reasons and the
    unit's identity.
 
+## Done (0.0.2)
+
+`testcraft import output.xml`: Robot Framework runs into the history and the TestCraft pages, nested keywords,
+loops and branches kept as nested steps; `--unit-var` takes the unit's id from a logged variable.
+
 ## Done (0.0.1)
 
 Suites with settings, setup, tests, teardown, tags and options; variables and inputs; built-in keywords; libraries

@@ -52,6 +52,7 @@ testcraft run examples/sensor-node.tc --stage production --option temp \
           --set firmware=node-1.4.0 --station jig-1
 testcraft init myorg              # keep every run from now on
 testcraft unit 0x2C0033000F51383336343235 --tests sensor-node
+testcraft import results/*/output.xml --tests sensor-node   # Robot Framework runs into the history
 testcraft help
 ```
 
