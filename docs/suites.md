@@ -21,7 +21,7 @@ Lines that start at the left edge.
 | `input  NAME..` | Values the run must be given with `--set NAME=VALUE`: the firmware flashed, the serial to write. They become `${NAME}`. |
 | `library  NAME  COMMAND` | A keyword library: the command that starts it, in the suite's folder. Its keywords are `NAME.keyword`. |
 | `setup`, `teardown` | The steps under them run before the first test and after the last. A failed setup fails every test; teardown always runs. |
-| `test  NAME  [tags..]  when OPTION` | A test. Tags in brackets; `ci`, `production` and `burn-in` are stages. `when OPTION` runs it only when the option is fitted. |
+| `test  NAME  [tags..]  when OPTION  repeat N` | A test. Tags in brackets; `ci`, `production` and `burn-in` are stages. `when OPTION` runs it only when the option is fitted. `repeat N` runs it N times, as the tests NAME 1 .. NAME N: written once, each round judged on its own (four cold boots). |
 
 ## Comments
 

@@ -139,6 +139,8 @@ impl Suite {
         let mut above: Vec<String> = vec![];
         let mut step_note: Vec<String> = vec![];
         let mut settings_seen = false;
+        // How many times each test runs (`repeat N`): a test written once, run as NAME 1 .. NAME N.
+        let mut repeats: Vec<usize> = vec![];
         let text_of = |l: &str| l.trim().trim_start_matches('#').trim().to_string();
         for (n, raw) in text.lines().enumerate() {
             let line = n + 1;
@@ -240,24 +242,41 @@ impl Suite {
                     let mut doc = doc_above;
                     doc.extend(trailing.clone());
                     let mut case = Case { name: name.clone(), tags: vec![], when: None, steps: vec![], line, doc: doc.join("\n") };
+                    let mut repeat = 1;
                     for cell in &rest[1..] {
                         if let Some(t) = cell.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
                             case.tags.extend(t.split_whitespace().map(String::from));
                         } else if let Some(o) = cell.strip_prefix("when ") {
                             case.when = Some(o.trim().to_string());
+                        } else if let Some(n) = cell.strip_prefix("repeat ") {
+                            match n.trim().parse::<usize>() {
+                                Ok(n) if (1..=1000).contains(&n) => repeat = n,
+                                _ => errs.push(format!("line {line}: repeat N: how many times, 1 to 1000")),
+                            }
                         } else {
-                            errs.push(format!("line {line}: after the test's name only [tags] and \"when OPTION\""));
+                            errs.push(format!("line {line}: after the test's name only [tags], \"when OPTION\" and \"repeat N\""));
                         }
                     }
                     if s.tests.iter().any(|t| t.name == case.name) {
                         errs.push(format!("line {line}: test \"{}\" twice", case.name));
                     }
                     s.tests.push(case);
+                    repeats.push(repeat);
                     block = Block::Test;
                 }
                 other => errs.push(format!(
                     "line {line}: \"{other}\" is not a setting; suite, tests, board, designed-by, requirements, poc, revision, option, input, library, setup, test, teardown"
                 )),
+            }
+        }
+        let tests = std::mem::take(&mut s.tests);
+        for (t, n) in tests.into_iter().zip(repeats) {
+            if n == 1 {
+                s.tests.push(t);
+            } else {
+                for i in 1..=n {
+                    s.tests.push(Case { name: format!("{} {i}", t.name), ..t.clone() });
+                }
             }
         }
         if s.tests_app.is_empty() {
@@ -463,6 +482,14 @@ mod tests {
         assert_eq!(s.tests[0].doc, "Why the supply matters.\nunder the header\nwhat the jig reads");
         assert_eq!(s.tests[0].steps[0].note, None);
         assert_eq!(s.tests[0].steps[1].note.as_deref(), Some("datasheet 6.1"));
+    }
+
+    #[test]
+    fn repeat_runs_a_test_as_many() {
+        let s = Suite::parse("suite  R\ntests  r\n\n# Why.\ntest  Cold boot  [nightly]  repeat 3\n    log  x\n").unwrap();
+        assert_eq!(s.tests.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Cold boot 1", "Cold boot 2", "Cold boot 3"]);
+        assert_eq!(s.tests[2].doc, "Why.");
+        assert_eq!(s.tests[2].tags, ["nightly"]);
     }
 
     #[test]

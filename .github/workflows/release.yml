@@ -1,0 +1,68 @@
+name: release
+
+# A version tag (v0.0.3) builds the testcraft command for the machines tests run on and publishes them as the
+# tag's release, each with its SHA-256: a CI host or a jig takes a pinned version without a Rust toolchain.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag to (re)build, e.g. v0.0.3"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, musl: true }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, musl: true }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: The tag is the engine's version
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' engine/Cargo.toml | head -1)
+          test "v$v" = "$TAG" || { echo "tag $TAG, engine/Cargo.toml $v"; exit 1; }
+      - if: matrix.musl
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup target add ${{ matrix.target }}
+      # The same checks as a developer's machine, then the release build.
+      - run: sh rakenna.sh ci
+      - run: cargo build --release --locked --manifest-path engine/Cargo.toml --target ${{ matrix.target }}
+      - name: Package
+        run: |
+          name=testcraft-$TAG-${{ matrix.target }}
+          mkdir "$name"
+          cp engine/target/${{ matrix.target }}/release/testcraft LICENSE README.md "$name"/
+          tar czf "$name.tar.gz" "$name"
+          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: testcraft-*.tar.gz*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: |
+          cat *.sha256 > SHA256SUMS
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "TestCraft $TAG" --notes "The testcraft command for Linux (x86_64, aarch64; static) and macOS (Apple silicon). Check a download against SHA256SUMS." --prerelease
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber testcraft-*.tar.gz SHA256SUMS
