@@ -18,6 +18,23 @@ developed and on the jig when it is built.
   drivers and scripts serve alike.
 - **Your data, your database.** Plain files by default; where the history goes after that is the user's choice.
 
+## AI first, and fun
+
+Make testing fun again: a test runs from its line, the value appears beside the check that measured it, the reason
+is there at once, and nobody fights the syntax. The person talks with their AI; the AI writes suites and
+libraries, runs them with the same `testcraft` command, and reads the failures; the editor shows every run, whoever
+started it, with the report and the log in tabs of their own.
+
+- **The engine judges and keeps the record; judgement is skills.** Writing a suite from what a board must do, a
+  library for a bench, porting a Robot Framework suite, reading why a unit failed: skills for the user's AI, with
+  small commands under them. A feature goes into the engine only when it is counting or keeping.
+- **The command line is read by an AI first.** Every command has `--help`, every result `--json`, every error says
+  where (file and line) and what is there instead.
+- **A fresh assistant is the test.** Before a release, an assistant with only the skills and `testcraft help` writes
+  and runs a suite for a made-up board, with a strong and a small model; where it gets stuck decides the next work.
+- **Gaps go back to the tool.** When the tool falls short in real work (the first pilot is a board's endurance and
+  hardware tests), the gap is written down and fixed in the tool, not worked around by hand.
+
 ## Lessons from keyword-driven testing
 
 Where writing suites for an existing keyword-driven framework turned into a fight, and the answer here:
