@@ -62,6 +62,11 @@ function activate(context) {
       vscode.window.visibleTextEditors.forEach(paint);
     }),
     vscode.commands.registerCommand('testcraft.skills', () => skills(true)),
+    vscode.commands.registerCommand('testcraft.view', (uri) => {
+      uri = uri || vscode.window.activeTextEditor?.document.uri;
+      if (uri) vscode.commands.executeCommand('vscode.openWith', uri, 'testcraft.suite');
+    }),
+    vscode.window.registerCustomEditorProvider('testcraft.suite', { resolveCustomTextEditor }, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.languages.registerCodeLensProvider({ language: 'testcraft' }, { provideCodeLenses: lenses }),
     vscode.workspace.onDidOpenTextDocument(check),
     vscode.workspace.onDidSaveTextDocument(check),
@@ -142,12 +147,17 @@ async function check(doc) {
 }
 
 function stage() {
-  return ctx.workspaceState.get('stage') || vscode.workspace.getConfiguration('testcraft').get('stage') || 'ci';
+  return ctx.workspaceState.get('stage') || vscode.workspace.getConfiguration('testcraft').get('stage') || 'commit';
+}
+
+async function setStage(s) {
+  await ctx.workspaceState.update('stage', s);
+  for (const [file, set] of views) set.forEach((p) => p.webview.postMessage({ type: 'state', state: stateOf(file) }));
 }
 
 async function pickStage() {
-  const s = await vscode.window.showQuickPick(['ci', 'production', 'burn-in'], { placeHolder: `Stage for runs started here (now ${stage()})` });
-  if (s) await ctx.workspaceState.update('stage', s);
+  const s = await vscode.window.showQuickPick(['commit', 'merge', 'nightly', 'release', 'production', 'burn-in'], { placeHolder: `Stage for runs started here (now ${stage()})` });
+  if (s) await setStage(s);
 }
 
 function lenses(doc) {
@@ -203,7 +213,7 @@ async function runFrom(uri, test) {
   }
   const opts = [...text.matchAll(/^option(?:\s{2,}|\t)(\S+)(?:(?:\s{2,}|\t)(.+))?$/gm)].map((m) => ({ id: m[1], label: m[1], description: m[2] || '' }));
   let options = ctx.workspaceState.get(`options:${file}`);
-  if (opts.length && st !== 'ci' && options === undefined) {
+  if (opts.length && !['ci', 'commit'].includes(st) && options === undefined) {
     const pick = await vscode.window.showQuickPick(opts.map((o) => ({ ...o, picked: false })), { canPickMany: true, placeHolder: 'What is fitted on this unit?' });
     if (!pick) return;
     options = pick.map((p) => p.id);
@@ -214,9 +224,15 @@ async function runFrom(uri, test) {
   return runWith(job);
 }
 
+const procs = new Map(); // suite file -> its running process
+
+function post(file, m) {
+  (views.get(file) || new Set()).forEach((p) => p.webview.postMessage(m));
+}
+
 async function runWith(job) {
   if (running.has(job.file)) return vscode.window.showInformationMessage('TestCraft: this suite is running already.');
-  const args = ['run', job.file, '--json', '--stage', job.stage];
+  const args = ['run', job.file, '--json', '--events', '--stage', job.stage];
   if (job.test) args.push('--test', job.test);
   job.sets.forEach((s) => args.push('--set', s));
   job.options.forEach((o) => args.push('--option', o));
@@ -233,19 +249,37 @@ async function runWith(job) {
   await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: true }, (progress, cancel) =>
     new Promise((resolve) => {
       const p = cp.spawn(exe, args, { cwd: path.dirname(job.file) });
+      procs.set(job.file, p);
+      post(job.file, { type: 'start', test: job.test });
       cancel.onCancellationRequested(() => p.kill());
       let stdout = '';
-      let n = 0;
+      let rest = '';
       p.stdout.on('data', (d) => (stdout += d));
       p.stderr.on('data', (d) => {
-        for (const line of String(d).split('\n').filter(Boolean)) {
-          log().appendLine(line);
-          const m = /^(.*?)\s+\| (PASS|FAIL|SKIP) \|/.exec(line);
-          if (m) progress.report({ message: `${++n}: ${m[2] === 'PASS' ? '✔' : m[2] === 'FAIL' ? '✘' : '○'} ${m[1].trim()}` });
+        const lines = (rest + String(d)).split('\n');
+        rest = lines.pop();
+        for (const line of lines.filter(Boolean)) {
+          let ev = null;
+          if (line.startsWith('{"event"')) {
+            try {
+              ev = JSON.parse(line);
+            } catch {}
+          }
+          if (!ev) {
+            log().appendLine(line);
+            continue;
+          }
+          post(job.file, { type: 'event', ev });
+          if (ev.event === 'test') {
+            log().appendLine(`${ev.status}  ${ev.test}${ev.message ? '  ' + ev.message : ''}`);
+            progress.report({ message: `${ev.status === 'PASS' ? '✔' : ev.status === 'FAIL' ? '✘' : '○'} ${ev.test}` });
+          }
         }
       });
       p.on('close', (code) => {
         running.delete(job.file);
+        procs.delete(job.file);
+        post(job.file, { type: 'stopped' });
         try {
           const r = JSON.parse(stdout);
           loadRun(r.output, true);
@@ -278,7 +312,11 @@ function loadRun(file, force) {
   const dir = path.dirname(file);
   lastDir = dir;
   const source = run.source && path.resolve(dir, run.source);
-  if (source) shown.set(source, { run, dir });
+  if (source) {
+    shown.set(source, { run, dir });
+    post(source, { type: 'run', run });
+    post(source, { type: 'history', runs: historyOf(source, run.tests_app) });
+  }
   diagnostics(run, source);
   vscode.window.visibleTextEditors.forEach(paint);
   statusOf(run);
@@ -381,10 +419,170 @@ function statusOf(run) {
   ctx.globalState.update(`seen:${run.tests_app}`, true);
 }
 
+// ---------------------------------------------------------------- the view of a suite
+
+const views = new Map(); // suite file -> Set of webview panels
+
+function stateOf(file) {
+  const inputs = {};
+  for (const k of ctx.workspaceState.keys().filter((k) => k.startsWith(`input:${file}:`))) inputs[k.slice(`input:${file}:`.length)] = ctx.workspaceState.get(k);
+  return { stage: stage(), inputs, options: ctx.workspaceState.get(`options:${file}`) || [] };
+}
+
+/// The runs of this suite kept beside it (results/<app>-*/output.json), oldest first.
+function historyOf(file, app) {
+  const dir = path.join(path.dirname(file), 'results');
+  let names = [];
+  try {
+    names = fs.readdirSync(dir).filter((n) => !app || n.startsWith(app + '-'));
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const n of names.sort().slice(-60)) {
+    try {
+      const r = JSON.parse(fs.readFileSync(path.join(dir, n, 'output.json'), 'utf8'));
+      if (path.resolve(r.source || '') !== path.resolve(file)) continue;
+      out.push({ status: r.status, start: r.start, counts: r.counts, unit: r.unit, dir: path.join(dir, n) });
+    } catch {}
+  }
+  return out.sort((a, b) => String(a.start).localeCompare(String(b.start)));
+}
+
+function lastRunOf(file) {
+  const s = shown.get(file);
+  if (s) return s;
+  const h = historyOf(file);
+  const last = h[h.length - 1];
+  if (!last) return null;
+  try {
+    const run = JSON.parse(fs.readFileSync(path.join(last.dir, 'output.json'), 'utf8'));
+    return { run, dir: last.dir };
+  } catch {
+    return null;
+  }
+}
+
+async function suiteOf(doc) {
+  // The text as it is in the editor, saved or not: checked and read from a copy.
+  const tmp = path.join(os.tmpdir(), `testcraft-${process.pid}-${path.basename(doc.uri.fsPath)}`);
+  fs.writeFileSync(tmp, doc.getText());
+  const [shown, checked] = await Promise.all([exec(['show', '--json', tmp], path.dirname(doc.uri.fsPath)), exec(['check', '--json', tmp], path.dirname(doc.uri.fsPath))]);
+  let suite = null;
+  let problems = [];
+  try {
+    suite = JSON.parse(shown.out);
+  } catch {}
+  try {
+    problems = JSON.parse(checked.out || '[]');
+  } catch {}
+  if (!suite && !problems.length) problems = [{ line: 0, message: (shown.err || checked.err || 'testcraft did not answer').trim() }];
+  return { suite, problems };
+}
+
+function viewHtml(panel) {
+  const base = vscode.Uri.file(path.join(ctx.extensionPath, 'view'));
+  const css = panel.webview.asWebviewUri(vscode.Uri.joinPath(base, 'view.css'));
+  const js = panel.webview.asWebviewUri(vscode.Uri.joinPath(base, 'view.js'));
+  const nonce = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+  return `<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${panel.webview.cspSource}; script-src 'nonce-${nonce}'; img-src ${panel.webview.cspSource} data:;">
+<link rel="stylesheet" href="${css}"></head><body><div id="app"></div><script nonce="${nonce}" src="${js}"></script></body></html>`;
+}
+
+function askAI(prompt) {
+  vscode.env.clipboard.writeText(prompt);
+  vscode.commands.executeCommand('claude-vscode.focus').then(
+    () => vscode.window.showInformationMessage('TestCraft: the question is on the clipboard: paste it to Claude (⌘V) and send.'),
+    () => vscode.window.showInformationMessage('TestCraft: the question is on the clipboard: paste it to your AI chat.'),
+  );
+}
+
+function resolveCustomTextEditor(doc, panel) {
+  const file = doc.uri.fsPath;
+  panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.file(path.join(ctx.extensionPath, 'view'))] };
+  panel.webview.html = viewHtml(panel);
+  if (!views.has(file)) views.set(file, new Set());
+  views.get(file).add(panel);
+  let timer;
+  const refresh = async () => {
+    const { suite, problems } = await suiteOf(doc);
+    panel.webview.postMessage({ type: 'suite', suite, problems, state: stateOf(file) });
+    const last = lastRunOf(file);
+    if (last && suite && last.run.suite_hash === suite.hash) panel.webview.postMessage({ type: 'run', run: last.run });
+    panel.webview.postMessage({ type: 'history', runs: historyOf(file, suite && suite.tests_app) });
+  };
+  const sub = vscode.workspace.onDidChangeTextDocument((e) => {
+    if (e.document === doc) {
+      clearTimeout(timer);
+      timer = setTimeout(refresh, 500);
+    }
+  });
+  panel.onDidDispose(() => {
+    sub.dispose();
+    views.get(file)?.delete(panel);
+  });
+  panel.webview.onDidReceiveMessage(async (m) => {
+    switch (m.type) {
+      case 'ready':
+        return refresh();
+      case 'run': {
+        if (doc.isDirty) await doc.save();
+        const st = stateOf(file);
+        const job = { file, test: m.test || null, stage: st.stage, sets: Object.entries(st.inputs).map(([k, v]) => `${k}=${v}`), options: st.options };
+        const { suite } = await suiteOf(doc);
+        const missing = (suite?.inputs || []).filter((i) => !(i in st.inputs) || st.inputs[i] === '');
+        for (const i of missing) {
+          const v = await vscode.window.showInputBox({ prompt: `TestCraft: ${i} for this suite (kept for the next runs)` });
+          if (v === undefined) return;
+          await ctx.workspaceState.update(`input:${file}:${i}`, v);
+          job.sets.push(`${i}=${v}`);
+        }
+        panel.webview.postMessage({ type: 'state', state: stateOf(file) });
+        await ctx.workspaceState.update('last', job);
+        return runWith(job);
+      }
+      case 'stop':
+        return procs.get(file)?.kill();
+      case 'stage':
+        return setStage(m.stage);
+      case 'input':
+        await ctx.workspaceState.update(`input:${file}:${m.name}`, m.value);
+        return;
+      case 'option': {
+        const cur = new Set(ctx.workspaceState.get(`options:${file}`) || []);
+        m.on ? cur.add(m.id) : cur.delete(m.id);
+        await ctx.workspaceState.update(`options:${file}`, [...cur]);
+        return panel.webview.postMessage({ type: 'state', state: stateOf(file) });
+      }
+      case 'text':
+        return vscode.commands.executeCommand('vscode.openWith', doc.uri, 'default');
+      case 'line': {
+        const line = Math.max(0, (m.line || 1) - 1);
+        return vscode.window.showTextDocument(doc, { viewColumn: vscode.ViewColumn.Beside, selection: new vscode.Range(line, 0, line, 0), preview: true });
+      }
+      case 'report':
+      case 'log': {
+        const last = lastRunOf(file);
+        if (last) openPage(m.type, path.join(last.dir, `${m.type}.html`));
+        return;
+      }
+      case 'ask': {
+        const last = lastRunOf(file);
+        if (m.kind === 'why') {
+          return askAI(`The TestCraft test "${m.test}" in ${file} failed${last ? ` (run: ${path.join(last.dir, 'output.json')})` : ''}. Read the run and the suite, tell me in plain words why it failed and what on the board or in the firmware it points to, and what to check next. Use the testcraft skill.`);
+        }
+        return askAI(`Suggest tests for the TestCraft suite ${file}: read it and what it tests (the board, its firmware and libraries), propose the tests that are missing with a limit for every measurement and where each limit comes from, and put each in the stage it belongs to: after a commit (quick, every push), before a merge, nightly (long and slow ones), release (everything, hand-held tests too), production (every board on the jig) or burn-in (hours). Explain the split in plain words, then ask me before you write them into the suite. Use the testcraft skill.`);
+      }
+    }
+  });
+}
+
 // ---------------------------------------------------------------- the report and the log in tabs
 
 function openPage(kind, file, quiet) {
   if (!fs.existsSync(file)) return;
+  lastDir = path.dirname(file);
   let html = fs.readFileSync(file, 'utf8');
   // Links between the report and the log open in the other tab.
   html = html.replace(

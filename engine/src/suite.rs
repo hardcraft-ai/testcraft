@@ -4,8 +4,18 @@
 
 use crate::limit::Limit;
 
-/// Where a suite is run. A test tagged with one or more of these runs only there; untagged, everywhere.
-pub const STAGES: [&str; 3] = ["ci", "production", "burn-in"];
+/// Where a suite is run. The CI stages build on each other: commit < merge < nightly < release, and a test tagged
+/// for one runs in it and in every later one. production (every unit on the jig) and burn-in (a long run) stand
+/// alone. `ci` is the old name of commit. A test with no stage tag runs everywhere.
+pub const STAGES: [&str; 7] = ["commit", "merge", "nightly", "release", "production", "burn-in", "ci"];
+
+/// The CI stages in their order.
+pub const CI_ORDER: [&str; 4] = ["commit", "merge", "nightly", "release"];
+
+fn ci_rank(stage: &str) -> Option<usize> {
+    let s = if stage == "ci" { "commit" } else { stage };
+    CI_ORDER.iter().position(|x| *x == s)
+}
 
 #[derive(Clone, Debug)]
 pub struct Step {
@@ -240,7 +250,86 @@ impl Suite {
     /// Whether a test runs in a stage: untagged with stages, everywhere.
     pub fn runs_in(case: &Case, stage: &str) -> bool {
         let staged: Vec<&String> = case.tags.iter().filter(|t| STAGES.contains(&t.as_str())).collect();
-        staged.is_empty() || staged.iter().any(|t| *t == stage)
+        if staged.is_empty() {
+            return true;
+        }
+        staged.iter().any(|t| match (ci_rank(t), ci_rank(stage)) {
+            // A test tagged for an earlier CI stage runs in the later ones too.
+            (Some(tag), Some(run)) => tag <= run,
+            _ => t.as_str() == stage,
+        })
+    }
+}
+
+fn step_json(st: &Step) -> crate::json::Json {
+    use crate::json::Json;
+    let mut j = Json::obj(vec![
+        ("keyword", Json::str(st.keyword.as_str())),
+        ("args", Json::Arr(st.args.iter().map(|a| Json::str(a.as_str())).collect())),
+        ("line", Json::Num(st.line as f64)),
+    ]);
+    if let Some(a) = &st.assign {
+        j.set("assign", Json::str(a.as_str()));
+    }
+    if st.keyword == "check" && st.args.len() >= 2 {
+        let words: Vec<&str> = st.args[1..].iter().flat_map(|a| a.split_whitespace()).collect();
+        if let Ok((lim, unit)) = Limit::parse(&words) {
+            let mut l = Json::obj(vec![("text", Json::str(lim.text(unit.as_deref())))]);
+            if let Limit::Range { min, max } = lim {
+                if let Some(a) = min {
+                    l.set("min", Json::Num(a));
+                }
+                if let Some(b) = max {
+                    l.set("max", Json::Num(b));
+                }
+            }
+            if let Some(u) = unit {
+                l.set("unit", Json::str(u));
+            }
+            if let Some(n) = var_name(&st.args[0]) {
+                l.set("name", Json::str(n));
+            }
+            j.set("limit", l);
+        }
+    }
+    j
+}
+
+impl Suite {
+    /// The suite's parts as JSON, for an editor's view and for an assistant.
+    pub fn to_json(&self) -> crate::json::Json {
+        use crate::json::Json;
+        let pair = |v: &[(String, String)], a: &str, b: &str| {
+            Json::Arr(v.iter().map(|(x, y)| Json::obj(vec![(a, Json::str(x.as_str())), (b, Json::str(y.as_str()))])).collect())
+        };
+        Json::obj(vec![
+            ("suite", Json::str(self.name.as_str())),
+            ("tests_app", Json::str(self.tests_app.as_str())),
+            ("board", self.board.as_ref().map(|b| Json::str(b.as_str())).unwrap_or(Json::Null)),
+            ("hash", Json::str(self.hash.as_str())),
+            ("options", pair(&self.options, "id", "name")),
+            ("inputs", Json::Arr(self.inputs.iter().map(|i| Json::str(i.as_str())).collect())),
+            ("libraries", pair(&self.libraries, "name", "command")),
+            ("setup", Json::Arr(self.setup.iter().map(step_json).collect())),
+            (
+                "tests",
+                Json::Arr(
+                    self.tests
+                        .iter()
+                        .map(|t| {
+                            Json::obj(vec![
+                                ("name", Json::str(t.name.as_str())),
+                                ("tags", Json::Arr(t.tags.iter().map(|x| Json::str(x.as_str())).collect())),
+                                ("when", t.when.as_ref().map(|w| Json::str(w.as_str())).unwrap_or(Json::Null)),
+                                ("line", Json::Num(t.line as f64)),
+                                ("steps", Json::Arr(t.steps.iter().map(step_json).collect())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+            ("teardown", Json::Arr(self.teardown.iter().map(step_json).collect())),
+        ])
     }
 }
 
@@ -287,7 +376,12 @@ mod tests {
         assert_eq!(s.tests[1].steps[0].assign.as_deref(), Some("t"));
         assert_eq!(s.tests[1].when.as_deref(), Some("temp"));
         assert!(Suite::runs_in(&s.tests[0], "ci"));
+        assert!(Suite::runs_in(&s.tests[0], "nightly"), "a ci (commit) test runs in every later CI stage");
         assert!(!Suite::runs_in(&s.tests[1], "ci"));
+        let nightly = Case { name: "n".into(), tags: vec!["nightly".into()], when: None, steps: vec![], line: 1 };
+        assert!(!Suite::runs_in(&nightly, "merge"));
+        assert!(Suite::runs_in(&nightly, "nightly") && Suite::runs_in(&nightly, "release"));
+        assert!(!Suite::runs_in(&nightly, "production"));
     }
 
     #[test]

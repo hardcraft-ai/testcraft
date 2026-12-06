@@ -11,19 +11,22 @@ use testcraft::{history, report};
 const USAGE: &str = "testcraft: keyword-driven tests for the boards you make, the same suite in CI and on the jig
 
 Running a suite
-  testcraft run SUITE.tc [--json] [--stage ci|production|burn-in] [--set NAME=VALUE].. [--option NAME]..
+  testcraft run SUITE.tc [--json] [--stage commit|merge|nightly|release|production|burn-in] [--set NAME=VALUE].. [--option NAME]..
                 [--unit ID] [--station NAME] [--test WORD].. [--out DIR] [--org ORG] [--no-history]
       Runs the suite and writes DIR/report.html, log.html, junit.xml and output.json (DIR: results/<suite>-<time>
-      beside the suite). --stage picks the tests tagged for it (untagged tests run everywhere, default ci);
+      beside the suite). --stage picks the tests tagged for it (default commit). CI stages build on each other:
+      a test tagged commit runs at merge, nightly and release too; untagged tests run everywhere; ci = commit;
       --set gives the suite's inputs; --option says what is fitted on this unit; --test runs only tests whose
       name has WORD. The run goes to the organisation's history when there is one (testcraft init).
       Exit code: the number of failed tests (at most 250), 251 when the suite cannot be run.
       --json: the verdict, the failures with their lines and the paths of the pages as JSON on stdout.
+      --events: each step and test as a JSON line on stderr as it ends, for a view that follows the run.
   testcraft check SUITE.tc.. [--json]    read the suites and say what is wrong (file:line: what), nothing is run
   testcraft import OUTPUT.xml.. [--tests APP] [--stage S] [--unit ID | --unit-var NAME] [--station NAME]
                 [--set NAME=VALUE].. [--out DIR] [--org ORG] [--no-history]
       Robot Framework runs into the history and the TestCraft pages (report.html, log.html beside each
       output.xml, or in DIR); output.xml.gz is read through gzip. --unit-var: the variable whose logged value is the unit's id.
+  testcraft show SUITE.tc [--json]       the suite's tests, steps and limits (what an editor's view is drawn from)
   testcraft keywords [SUITE.tc]          the built-in keywords, and the suite's libraries
   testcraft py [--python PATH] MODULE[:CLASS] [ARG..]
       a Python module, or an object of its class made with ARGs, as a keyword library: in a suite,
@@ -48,7 +51,7 @@ struct Args {
     opts: HashMap<String, Vec<String>>,
 }
 
-const FLAGS: [&str; 5] = ["--no-history", "--failed", "--json", "--quiet", "--help"];
+const FLAGS: [&str; 6] = ["--no-history", "--failed", "--json", "--quiet", "--help", "--events"];
 
 /// One command's part of the help: its lines and the lines indented under them.
 fn help_of(cmd: &str) -> Result<i32, String> {
@@ -136,7 +139,7 @@ fn stamp() -> String {
 fn cmd_run(a: &Args) -> Result<i32, String> {
     let path = a.pos.get(1).ok_or("testcraft run SUITE.tc")?;
     let (suite, _) = read_suite(path)?;
-    let stage = a.one("stage").unwrap_or("ci").to_string();
+    let stage = a.one("stage").unwrap_or("commit").to_string();
     if !STAGES.contains(&stage.as_str()) {
         return Err(format!("--stage {stage}: one of {}", STAGES.join(", ")));
     }
@@ -154,7 +157,8 @@ fn cmd_run(a: &Args) -> Result<i32, String> {
         options: a.all("option"),
         only: a.all("test"),
         dir: dir.clone(),
-        progress: !a.flag("quiet") && !a.flag("json"),
+        progress: !a.flag("quiet") && !a.flag("json") && !a.flag("events"),
+        events: a.flag("events"),
     };
     let org = if a.flag("no-history") { None } else { a.org().ok() };
     // The suite by its full path, so an editor finds it whoever ran it and from where.
@@ -231,7 +235,7 @@ fn cmd_import(a: &Args) -> Result<i32, String> {
     if a.pos.len() < 2 {
         return Err("testcraft import OUTPUT.xml..".into());
     }
-    let stage = a.one("stage").unwrap_or("ci").to_string();
+    let stage = a.one("stage").unwrap_or("commit").to_string();
     if !STAGES.contains(&stage.as_str()) {
         return Err(format!("--stage {stage}: one of {}", STAGES.join(", ")));
     }
@@ -452,6 +456,23 @@ fn main() {
         Some("check") => cmd_check(&a),
         Some("import") => cmd_import(&a),
         Some("keywords") => cmd_keywords(&a),
+        Some("show") => {
+            let p = a.pos.get(1).ok_or("testcraft show SUITE.tc".to_string());
+            p.and_then(|p| read_suite(p)).map(|(s, _)| {
+                if a.flag("json") {
+                    println!("{}", s.to_json().pretty());
+                } else {
+                    println!("{} (tests {}){}", s.name, s.tests_app, s.board.as_ref().map(|b| format!(" on {b}")).unwrap_or_default());
+                    for t in &s.tests {
+                        println!("  {:>4}  {}{}", t.line, t.name, if t.tags.is_empty() { String::new() } else { format!("  [{}]", t.tags.join(" ")) });
+                        for st in t.steps.iter().filter(|st| st.keyword == "check") {
+                            println!("          {} {}", st.args[0], st.args[1..].join(" "));
+                        }
+                    }
+                }
+                0
+            })
+        }
         Some("py") => cmd_py(&a),
         Some("runs") => cmd_runs(&a),
         Some("unit") => cmd_unit(&a),

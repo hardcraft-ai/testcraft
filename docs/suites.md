@@ -63,8 +63,20 @@ comma is read as a point. The reason is always given: `2.91 V below 3.2 V (limit
 
 ## Stages and options
 
-`--stage ci` (the default), `production` or `burn-in`. A test tagged with a stage runs only in it; a test without a
-stage tag runs in every stage. A skipped test says why: `not run in stage ci`, `option temp not fitted`.
+`--stage` says when the run is made. The CI stages build on each other, in this order:
+
+| Stage | When | A test tagged for it runs |
+|---|---|---|
+| `commit` (default; `ci` is the same) | after every push: quick checks that the build boots and talks | at commit, merge, nightly and release |
+| `merge` | before a branch joins main | at merge, nightly and release |
+| `nightly` | every night on the bench: the long and the slow ones | at nightly and release |
+| `release` | before a version goes out: everything, hand-held tests too | at release |
+| `production` | on the jig, every board made | at production only |
+| `burn-in` | a long run, hours or days | at burn-in only |
+
+A test with no stage tag runs in every stage. A skipped test says why: `not run in stage commit`,
+`option temp not fitted`. Which stage a test belongs to is a judgement worth making with your AI: the skill
+proposes a split, quick and essential first, slow and rare later.
 
 ## Libraries
 

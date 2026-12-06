@@ -4,8 +4,9 @@
 
 A real library drives the jig's power switch, meters and programmer; this one makes up a sensor node.
 FAKE_JIG_VDD sets the supply it reports, to see a failing check: FAKE_JIG_VDD=2.91 testcraft run sensor-node.tc
+FAKE_JIG_DELAY makes each call take that many seconds, as a real bench does (default 0.3).
 """
-import json, os, random, sys
+import json, os, random, sys, time
 
 random.seed(7)
 powered = False
@@ -41,6 +42,9 @@ def keyword(name, args):
     return {"error": f"no keyword {name} in fake-jig"}
 
 
+DELAY = float(os.environ.get("FAKE_JIG_DELAY", "0.3"))
+
 for line in sys.stdin:
     call = json.loads(line)
+    time.sleep(DELAY)
     print(json.dumps(keyword(call["keyword"], call.get("args", []))), flush=True)

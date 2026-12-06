@@ -113,6 +113,9 @@ pub struct Settings {
     pub dir: std::path::PathBuf,
     /// Print each test's verdict as it ends.
     pub progress: bool,
+    /// Every step and test as a JSON line on stderr as it ends (`{"event": "step" | "start" | "test", ..}`),
+    /// for a view that lights up while the run goes on.
+    pub events: bool,
 }
 
 struct Library {
@@ -127,6 +130,15 @@ struct Runner<'a> {
     vars: HashMap<String, String>,
     libs: HashMap<String, Library>,
     unit: Option<String>,
+    /// Where the steps now running belong: "setup", "teardown" or the test's name.
+    current: String,
+}
+
+fn event(kind: &str, mut j: Json) -> String {
+    if let Json::Obj(v) = &mut j {
+        v.insert(0, ("event".to_string(), Json::str(kind)));
+    }
+    j.write()
 }
 
 fn shell(cmd: &str) -> Command {
@@ -348,7 +360,15 @@ impl<'a> Runner<'a> {
         let mut out = vec![];
         let mut failed_checks = vec![];
         for st in steps {
+            if self.set.events {
+                eprintln!("{}", event("begin", Json::obj(vec![("in", Json::str(self.current.as_str())), ("line", Json::Num(st.line as f64))])));
+            }
             let r = self.step(st);
+            if self.set.events {
+                let mut j = step_json(&r);
+                j.set("in", Json::str(self.current.as_str()));
+                eprintln!("{}", event("step", j));
+            }
             let stop = r.status == Status::Fail && r.check.is_none();
             if r.status == Status::Fail && r.check.is_some() {
                 failed_checks.push(format!("{}: {}", st.args[0].trim_start_matches("${").trim_end_matches('}'), r.message));
@@ -421,7 +441,7 @@ pub fn run(suite: &Suite, source: &str, set: &Settings) -> Result<RunResult, Str
     if let Some(u) = &set.unit {
         vars.insert("unit".into(), u.clone());
     }
-    let mut rn = Runner { suite, set, vars, libs: HashMap::new(), unit: set.unit.clone() };
+    let mut rn = Runner { suite, set, vars, libs: HashMap::new(), unit: set.unit.clone(), current: "setup".into() };
     let start = crate::time::now_iso();
     let t0 = Instant::now();
     let (setup, setup_stop, setup_checks) = rn.steps(&suite.setup);
@@ -431,12 +451,32 @@ pub fn run(suite: &Suite, source: &str, set: &Settings) -> Result<RunResult, Str
         if !set.only.is_empty() && !set.only.iter().any(|o| c.name.to_lowercase().contains(&o.to_lowercase())) {
             continue;
         }
+        rn.current = c.name.clone();
+        if set.events {
+            eprintln!("{}", event("start", Json::obj(vec![("test", Json::str(c.name.as_str())), ("line", Json::Num(c.line as f64))])));
+        }
         let r = rn.case(c, setup_failed.as_deref());
+        if set.events {
+            eprintln!(
+                "{}",
+                event(
+                    "test",
+                    Json::obj(vec![
+                        ("test", Json::str(r.name.as_str())),
+                        ("line", Json::Num(r.line as f64)),
+                        ("status", Json::str(r.status.word())),
+                        ("message", Json::str(r.message.as_str())),
+                        ("ms", Json::Num(r.ms as f64)),
+                    ])
+                )
+            );
+        }
         if set.progress {
             eprintln!("{:<60} | {} |{}", r.name, r.status.word(), if r.message.is_empty() { String::new() } else { format!(" {}", r.message) });
         }
         tests.push(r);
     }
+    rn.current = "teardown".into();
     let (teardown, td_stop, td_checks) = rn.steps(&suite.teardown);
     for (_, mut l) in rn.libs.drain() {
         drop(l.stdin);

@@ -17,11 +17,25 @@ measurement with a limit. Not "the radio works" but "the gateway hears at least 
 - Every value goes through `check` with a limit and a unit. A limit from the datasheet or a measurement of good
   units, and say which in a comment.
 - The unit's chip id early in `setup` (`unit ${uid}`), so every run is kept under it.
-- Stage tags: what can run on the CI bench (`ci`) and what only the jig can do (`production`), long runs `burn-in`.
+- Stage tags, the most useful thing you can propose. CI stages build on each other (commit < merge < nightly <
+  release; a test runs in its stage and every later one), production and burn-in stand alone:
+  - `commit`: seconds to a few minutes, every push. Boots, answers, right version, supply sane: a smoke test.
+  - `merge`: the hardware tests of what a branch touches, minutes.
+  - `nightly`: the slow and the long ones: cold boots, every button, timing over minutes, camera checks.
+  - `release`: everything, the tests that need a person at the board too.
+  - `production`: what a finished unit must show on the jig, fast, every board; nothing a person must watch.
+  - `burn-in`: hours or days, for leaks, drift and rare resets.
+  Propose the split with one line of reason each, in plain words; the user decides. Keep commit fast: a slow
+  commit stage teaches people to skip it.
 - Parts fitted on some units only are `option`s and their tests `when OPTION`.
 - `input firmware` and a `check ${fw} == ${firmware}`: the unit runs what was flashed.
 
 `testcraft check SUITE.tc` before anything is run; it names the line and what is wrong.
+
+When the user asks for tests (the TestCraft view has a button that asks you), read the suite, the board, its
+firmware and libraries, and propose the missing tests: what each asks, its limit and where the limit comes from,
+its stage. Explain testing words when you use them; the user may be new to them. Write nothing into the suite
+before the user says yes.
 
 ## 2. A library for the jig
 
