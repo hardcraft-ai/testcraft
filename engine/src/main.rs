@@ -22,7 +22,7 @@ Running a suite
   testcraft import OUTPUT.xml.. [--tests APP] [--stage S] [--unit ID | --unit-var NAME] [--station NAME]
                 [--set NAME=VALUE].. [--out DIR] [--org ORG] [--no-history]
       Robot Framework runs into the history and the TestCraft pages (report.html, log.html beside each
-      output.xml, or in DIR). --unit-var: the variable whose logged value is the unit's id.
+      output.xml, or in DIR); output.xml.gz is read through gzip. --unit-var: the variable whose logged value is the unit's id.
   testcraft keywords [SUITE.tc]          the built-in keywords, and the suite's libraries
 
 History (one per organisation in ~/TestCraft/<org>, TESTCRAFT_HOME to move it)
@@ -156,6 +156,18 @@ fn cmd_run(a: &Args) -> Result<i32, String> {
     Ok(failed.min(250) as i32)
 }
 
+/// A file's text; a `.gz` file through the system's gzip.
+fn read_text(p: &str) -> Result<String, String> {
+    if p.ends_with(".gz") {
+        let o = std::process::Command::new("gzip").arg("-dc").arg(p).output().map_err(|e| format!("{p}: gzip: {e}"))?;
+        if !o.status.success() {
+            return Err(format!("{p}: gzip: {}", String::from_utf8_lossy(&o.stderr).trim()));
+        }
+        return String::from_utf8(o.stdout).map_err(|_| format!("{p}: not UTF-8"));
+    }
+    std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))
+}
+
 fn cmd_import(a: &Args) -> Result<i32, String> {
     if a.pos.len() < 2 {
         return Err("testcraft import OUTPUT.xml..".into());
@@ -183,7 +195,7 @@ fn cmd_import(a: &Args) -> Result<i32, String> {
     let mut skipped = 0;
     for p in &a.pos[1..] {
         // One unreadable file (one still being written, one cut short) is told and skipped, the rest go in.
-        let r = match std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}")).and_then(|t| testcraft::robot::import(&t, p, &opt)) {
+        let r = match read_text(p).and_then(|t| testcraft::robot::import(&t, p, &opt)) {
             Ok(r) => r,
             Err(e) if several => {
                 eprintln!("testcraft: skipped {e}");
