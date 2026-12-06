@@ -14,6 +14,7 @@ pub mod robot;
 pub mod run;
 pub mod suite;
 pub mod time;
+pub mod web;
 pub mod xml;
 
 use std::path::PathBuf;

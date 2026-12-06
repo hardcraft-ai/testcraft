@@ -42,6 +42,13 @@ History (one per organisation in ~/TestCraft/<org>, TESTCRAFT_HOME to move it)
   testcraft unit ID [--tests APP] [--json]
       a unit's runs and, with --tests, whether it has passed for that application: a unit passed for one
       application has not been tested for another
+  testcraft add OUTPUT.json|DIR.. [--org ORG]
+      runs made where the history is not (a CI runner, a jig without the network) into it: each run's
+      output.json, or the folder it is in; its pages are copied into the history. A run already in is told and left.
+  testcraft web DIR [--title TEXT] [--org ORG]
+      the history as a static web site in DIR, for any web server behind your own login: what runs now and
+      the queue (DIR/now.json when something writes it), where each suite stands, every run with its report
+      and log, each unit with its verdict and its measured values run after run. Run it again when the history grows.
   Every history command takes --org ORG when there are several (else TESTCRAFT_ORG).
 
   testcraft version
@@ -514,6 +521,54 @@ fn cmd_unit(a: &Args) -> Result<i32, String> {
     Ok(0)
 }
 
+fn cmd_add(a: &Args) -> Result<i32, String> {
+    if a.pos.len() < 2 {
+        return Err("testcraft add OUTPUT.json|DIR..".into());
+    }
+    let org = a.org()?;
+    let mut have: std::collections::HashSet<String> = history::all(&org).iter().map(history::run_key).collect();
+    let (mut added, mut there) = (0, 0);
+    for p in &a.pos[1..] {
+        let path = Path::new(p);
+        let file = if path.is_dir() { path.join("output.json") } else { path.to_path_buf() };
+        let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let j = Json::parse(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+        if j.get("suite").and_then(Json::as_str).is_none() || j.get("start").and_then(Json::as_str).is_none() {
+            return Err(format!("{}: not a TestCraft run's output.json", file.display()));
+        }
+        let key = history::run_key(&j);
+        if !have.insert(key.clone()) {
+            println!("{}: {} {} already in {org}", file.display(), s(&j, "suite"), s(&j, "start"));
+            there += 1;
+            continue;
+        }
+        // The pages go with the run into the history: the runner's folder is gone with its next job.
+        let stamp: String = s(&j, "start").chars().filter(|c| c.is_ascii_digit()).take(14).collect();
+        let dest = history::dir(&org).join("pages").join(format!("{stamp}-{}", &key[..8]));
+        std::fs::create_dir_all(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+        let from = file.parent().unwrap_or(Path::new("."));
+        for f in ["output.json", "report.html", "log.html", "junit.xml"] {
+            if from.join(f).exists() {
+                std::fs::copy(from.join(f), dest.join(f)).map_err(|e| format!("{}: {e}", from.join(f).display()))?;
+            }
+        }
+        history::append(&org, &history::record_json(j.clone(), Some(&dest)))?;
+        println!("{}: {} {} {} -> {org}", file.display(), s(&j, "suite"), s(&j, "status"), s(&j, "start"));
+        added += 1;
+    }
+    println!("History: {org} ({added} run(s) added{})", if there > 0 { format!(", {there} already there") } else { String::new() });
+    Ok(0)
+}
+
+fn cmd_web(a: &Args) -> Result<i32, String> {
+    let dir = a.pos.get(1).ok_or("testcraft web DIR")?;
+    let org = a.org()?;
+    let title = a.one("title").map(String::from).unwrap_or(format!("TestCraft · {org}"));
+    let m = testcraft::web::write(&org, Path::new(dir), &title)?;
+    println!("{dir}: {} runs, {} units, {} new run page(s)", m.runs, m.units, m.pages_new);
+    Ok(0)
+}
+
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let a = match parse_args(&raw) {
@@ -548,6 +603,8 @@ fn main() {
         }
         Some("py") => cmd_py(&a),
         Some("runs") => cmd_runs(&a),
+        Some("add") => cmd_add(&a),
+        Some("web") => cmd_web(&a),
         Some("unit") => cmd_unit(&a),
         Some("init") => a.pos.get(1).ok_or("testcraft init ORG".to_string()).and_then(|o| {
             let d = history::init(o)?;
