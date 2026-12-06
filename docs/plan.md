@@ -35,6 +35,23 @@ Where writing suites for an existing keyword-driven framework turned into a figh
 - **Errors say where.** A wrong suite is told by line and cell before the run; a failed step names the value, the
   limit and the library's own words.
 
+## Moving from Robot Framework, and staying with it
+
+Three ways, chosen per suite and per library, not once for a whole organisation:
+
+1. **Port.** `testcraft port SUITE.robot` turns what converts mechanically (settings, test cases, keyword calls,
+   variables, tags, setup and teardown) into a TestCraft suite and lists, by line, what needs judgement: logic in the
+   suite moved into a library, list and dictionary handling, checks that were assertions without a limit. The
+   judgement is the work of the user's assistant with the TestCraft skill; the command does the mechanical part and
+   says what is left. Python keyword libraries may be ported to any language, Rust included, or kept (2).
+2. **Run alongside.** A library that cannot or may not be ported (an instrument vendor's Python package, a company
+   rule) stays as it is: the Python bridge serves it to TestCraft over the line protocol, and `.robot` suites run
+   as they are (TC-12).
+3. **Stay with Robot Framework, keep the record.** Where the policy is to run Robot Framework, TestCraft still adds
+   what it is for: `testcraft import output.xml --unit ID` takes a Robot run into the unit's history and the
+   TestCraft pages, and a small Robot library gives Robot suites TestCraft's `check` with limits and reasons and the
+   unit's identity.
+
 ## Done (0.0.1)
 
 Suites with settings, setup, tests, teardown, tags and options; variables and inputs; built-in keywords; libraries
