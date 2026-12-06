@@ -298,7 +298,7 @@ fn cmd_runs(a: &Args) -> Result<i32, String> {
             n("pass"),
             n("fail"),
             n("skip"),
-            s(j, "message")
+            s(j, "message").lines().next().unwrap_or("")
         );
     }
     Ok(0)
