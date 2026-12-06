@@ -73,14 +73,15 @@ function el(tag, attrs, ...kids) {
   for (const k of kids.flat()) if (k != null && k !== false) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
   return e;
 }
+// A time without its zone (a Robot Framework run) is the station's own clock: read as local, as it was written.
 function when(iso) {
   if (!iso) return "";
-  const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + "Z");
+  const d = new Date(iso);
   return isNaN(d) ? iso : d.toLocaleString(undefined, { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 function ago(iso) {
   if (!iso) return "";
-  const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + "Z");
+  const d = new Date(iso);
   const s = Math.max(0, (Date.now() - d) / 1000);
   if (s < 90) return Math.round(s) + " s";
   if (s < 5400) return Math.round(s / 60) + " min";
