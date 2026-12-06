@@ -11,14 +11,15 @@ use testcraft::{history, report};
 const USAGE: &str = "testcraft: keyword-driven tests for the boards you make, the same suite in CI and on the jig
 
 Running a suite
-  testcraft run SUITE.tc [--stage ci|production|burn-in] [--set NAME=VALUE].. [--option NAME]..
+  testcraft run SUITE.tc [--json] [--stage ci|production|burn-in] [--set NAME=VALUE].. [--option NAME]..
                 [--unit ID] [--station NAME] [--test WORD].. [--out DIR] [--org ORG] [--no-history]
       Runs the suite and writes DIR/report.html, log.html, junit.xml and output.json (DIR: results/<suite>-<time>
       beside the suite). --stage picks the tests tagged for it (untagged tests run everywhere, default ci);
       --set gives the suite's inputs; --option says what is fitted on this unit; --test runs only tests whose
       name has WORD. The run goes to the organisation's history when there is one (testcraft init).
       Exit code: the number of failed tests (at most 250), 251 when the suite cannot be run.
-  testcraft check SUITE.tc..             read the suites and say what is wrong, nothing is run
+      --json: the verdict, the failures with their lines and the paths of the pages as JSON on stdout.
+  testcraft check SUITE.tc.. [--json]    read the suites and say what is wrong (file:line: what), nothing is run
   testcraft import OUTPUT.xml.. [--tests APP] [--stage S] [--unit ID | --unit-var NAME] [--station NAME]
                 [--set NAME=VALUE].. [--out DIR] [--org ORG] [--no-history]
       Robot Framework runs into the history and the TestCraft pages (report.html, log.html beside each
@@ -39,6 +40,7 @@ History (one per organisation in ~/TestCraft/<org>, TESTCRAFT_HOME to move it)
   Every history command takes --org ORG when there are several (else TESTCRAFT_ORG).
 
   testcraft version
+  testcraft help COMMAND, testcraft COMMAND --help    one command's part of this
 ";
 
 struct Args {
@@ -46,7 +48,29 @@ struct Args {
     opts: HashMap<String, Vec<String>>,
 }
 
-const FLAGS: [&str; 4] = ["--no-history", "--failed", "--json", "--quiet"];
+const FLAGS: [&str; 5] = ["--no-history", "--failed", "--json", "--quiet", "--help"];
+
+/// One command's part of the help: its lines and the lines indented under them.
+fn help_of(cmd: &str) -> Result<i32, String> {
+    let mut out = String::new();
+    let mut on = false;
+    for l in USAGE.lines() {
+        if let Some(rest) = l.strip_prefix("  testcraft ") {
+            on = rest.split_whitespace().next() == Some(cmd);
+        } else if !l.starts_with("      ") && !l.starts_with("                ") {
+            on = false;
+        }
+        if on {
+            out += l;
+            out.push('\n');
+        }
+    }
+    if out.is_empty() {
+        return Err(format!("no command {cmd}; testcraft help"));
+    }
+    print!("{out}");
+    Ok(0)
+}
 
 fn parse_args(raw: &[String]) -> Result<Args, String> {
     let mut a = Args { pos: vec![], opts: HashMap::new() };
@@ -130,7 +154,7 @@ fn cmd_run(a: &Args) -> Result<i32, String> {
         options: a.all("option"),
         only: a.all("test"),
         dir: dir.clone(),
-        progress: !a.flag("quiet"),
+        progress: !a.flag("quiet") && !a.flag("json"),
     };
     let org = if a.flag("no-history") { None } else { a.org().ok() };
     let result = run::run(&suite, path, &set)?;
@@ -140,20 +164,49 @@ fn cmd_run(a: &Args) -> Result<i32, String> {
     };
     report::write_all(&result, &out)?;
     let (p, f, s) = result.counts();
-    println!("{}: {} ({p} passed, {f} failed, {s} skipped){}", suite.name, result.status.word(),
-        if result.message.is_empty() { String::new() } else { format!(": {}", result.message) });
-    println!("Report: {}", out.join("report.html").display());
-    println!("Log:    {}", out.join("log.html").display());
+    let json = a.flag("json");
+    if json {
+        let full = std::fs::canonicalize(&out).unwrap_or(out.clone());
+        let failed: Vec<Json> = result
+            .tests
+            .iter()
+            .filter(|t| t.status == Status::Fail)
+            .map(|t| Json::obj(vec![("name", Json::str(t.name.as_str())), ("line", Json::Num(t.line as f64)), ("message", Json::str(t.message.as_str()))]))
+            .collect();
+        println!(
+            "{}",
+            Json::obj(vec![
+                ("status", Json::str(result.status.word())),
+                ("passed", Json::Num(p as f64)),
+                ("failed", Json::Num(f as f64)),
+                ("skipped", Json::Num(s as f64)),
+                ("message", Json::str(result.message.as_str())),
+                ("failures", Json::Arr(failed)),
+                ("unit", result.unit.as_ref().map(|u| Json::str(u.as_str())).unwrap_or(Json::Null)),
+                ("output", Json::str(full.join("output.json").display().to_string())),
+                ("report", Json::str(full.join("report.html").display().to_string())),
+                ("log", Json::str(full.join("log.html").display().to_string())),
+            ])
+            .pretty()
+        );
+    } else {
+        println!("{}: {} ({p} passed, {f} failed, {s} skipped){}", suite.name, result.status.word(),
+            if result.message.is_empty() { String::new() } else { format!(": {}", result.message) });
+        println!("Report: {}", out.join("report.html").display());
+        println!("Log:    {}", out.join("log.html").display());
+    }
     match (&org, &result.unit) {
         (Some(org), _) => {
             let full = std::fs::canonicalize(&out).unwrap_or(out.clone());
             let f = history::append(org, &history::record(&result, Some(&full)))?;
-            println!("History: {}", f.display());
-            if result.unit.is_none() {
+            if !json {
+                println!("History: {}", f.display());
+            }
+            if result.unit.is_none() && !json {
                 println!("  (no unit id: the run is kept but belongs to no unit; give one with `unit ID` or --unit)");
             }
         }
-        (None, Some(_)) if !a.flag("no-history") => println!("History: none kept (testcraft init ORG to keep every run)"),
+        (None, Some(_)) if !a.flag("no-history") && !json => println!("History: none kept (testcraft init ORG to keep every run)"),
         _ => {}
     }
     let failed = f + if result.status == Status::Fail && f == 0 { 1 } else { 0 };
@@ -238,15 +291,37 @@ fn cmd_check(a: &Args) -> Result<i32, String> {
     if a.pos.len() < 2 {
         return Err("testcraft check SUITE.tc..".into());
     }
+    let json = a.flag("json");
     let mut bad = 0;
+    let mut problems = vec![];
     for p in &a.pos[1..] {
-        match read_suite(p) {
-            Ok((s, _)) => println!("{p}: {} tests for {}, ok", s.tests.len(), s.tests_app),
-            Err(e) => {
-                println!("{e}");
+        let text = std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?;
+        match Suite::parse(&text) {
+            Ok(s) if !json => println!("{p}: {} tests for {}, ok", s.tests.len(), s.tests_app),
+            Ok(_) => {}
+            Err(errs) => {
                 bad += 1;
+                for e in errs {
+                    // "line N: message" carries its line; the others belong to the whole suite.
+                    let (line, msg) = match e.strip_prefix("line ").and_then(|r| r.split_once(": ")) {
+                        Some((n, m)) if n.parse::<usize>().is_ok() => (n.parse().unwrap(), m.to_string()),
+                        _ => (0usize, e.clone()),
+                    };
+                    if json {
+                        problems.push(Json::obj(vec![
+                            ("file", Json::str(p.as_str())),
+                            ("line", Json::Num(line as f64)),
+                            ("message", Json::str(msg)),
+                        ]));
+                    } else {
+                        println!("{p}:{}: {msg}", if line > 0 { line.to_string() } else { "-".into() });
+                    }
+                }
             }
         }
+    }
+    if json {
+        println!("{}", Json::Arr(problems).pretty());
     }
     Ok(bad)
 }
@@ -370,6 +445,7 @@ fn main() {
         }
     };
     let res = match a.pos.first().map(String::as_str) {
+        Some(cmd) if a.flag("help") => help_of(cmd),
         Some("run") => cmd_run(&a),
         Some("check") => cmd_check(&a),
         Some("import") => cmd_import(&a),
@@ -392,6 +468,7 @@ fn main() {
             println!("testcraft {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
         }
+        Some("help") if a.pos.len() > 1 => help_of(&a.pos[1]),
         None | Some("help") | Some("--help") | Some("-h") => {
             print!("{USAGE}");
             Ok(0)

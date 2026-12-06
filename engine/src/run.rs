@@ -76,6 +76,8 @@ pub struct CaseResult {
     pub steps: Vec<StepResult>,
     pub start: String,
     pub ms: u64,
+    /// The test's line in its suite (0 when not known).
+    pub line: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -371,6 +373,7 @@ impl<'a> Runner<'a> {
             steps: vec![],
             start,
             ms: 0,
+            line: c.line,
         };
         if let Some(e) = setup_failed {
             r.status = Status::Fail;
@@ -549,6 +552,7 @@ impl RunResult {
                             Json::obj(vec![
                                 ("name", Json::str(t.name.as_str())),
                                 ("tags", Json::Arr(t.tags.iter().map(|x| Json::str(x.as_str())).collect())),
+                                ("line", Json::Num(t.line as f64)),
                                 ("status", Json::str(t.status.word())),
                                 ("message", Json::str(t.message.as_str())),
                                 ("start", Json::str(t.start.as_str())),

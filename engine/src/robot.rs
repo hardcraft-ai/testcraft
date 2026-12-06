@@ -165,6 +165,7 @@ impl Walk<'_> {
                         steps,
                         start,
                         ms,
+                        line: c.attr("line").and_then(|l| l.parse().ok()).unwrap_or(0),
                     });
                 }
                 "suite" => self.suite(c, &here, false),
