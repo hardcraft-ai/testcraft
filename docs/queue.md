@@ -29,6 +29,38 @@ command runs with `sh -c` in a checkout of `repo` at the ref asked (`ref` when n
 TC_ROUNDS, TC_REF, TC_STAGE, TC_OUT, TC_BENCH and TC_AGENT set. Every `output.json` it leaves under `$TC_OUT`
 goes into the history with the queue's job and who asked for it.
 
+## Resources
+
+A bench is more than its board: a probe, a serial port, a camera, a meter. Something outside the queue (a
+lab's own tools, a background job that polls every probe it sees) must not take them while a run has them. Name
+them in `resources`, each with the command that holds it:
+
+```json
+{
+  "resources": [
+    {"name": "probe", "what": "SWD probe 50115190", "bench": "node-bench",
+     "hold": "lab-reserve --hold probe:50115190", "env": {"PROBE_SN": "50115190"}},
+    {"name": "uart", "what": "the node's console", "bench": "node-bench", "hold": "lab-reserve --hold tty:FT1234"},
+    {"name": "scope", "what": "the four-channel scope", "hold": "lab-reserve --hold scope:CN5108"}
+  ],
+  "kinds": [
+    {"id": "node-power", "bench": "node-bench", "needs": ["scope"], "...": "..."}
+  ]
+}
+```
+
+- **Fixed to a bench** (`bench` given): the queue holds it for the bench all the time it runs, so nothing else
+  takes it between runs either. Every run on the bench waits until the bench's resources are held.
+- **Shared** (no `bench`): held for one run at a time, the run that needs it (a kind's `needs`, a hold's
+  `--needs scope`). The first job in line that needs it gets it; it is let go when the run ends.
+- **The hold command** is the lab's own: TestCraft does not know how a probe is reserved. It runs with `sh -c`
+  (TC_RES_NAME, TC_BENCH, TC_RES_FOR, and TC_JOB for a run) and must print a line starting with `held` once it
+  has the resource, then keep running. The queue stops it (its whole process group, SIGTERM) to let go; the
+  command should also let go when its standard input closes (the queue has gone). If it ends by itself the
+  resource is not held, the page shows its last line, and it is started again after 15 s. A resource with no
+  `hold` is only named.
+- **A run that has them** gets `TC_RES_<NAME>` (what it is) and each resource's `env`.
+
 ## The programs
 
 ```sh
