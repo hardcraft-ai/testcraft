@@ -5,7 +5,7 @@ two places: in CI while the board and its firmware are developed, and on the jig
 measured value is judged against its limit and the reason is given in words ("2.91 V below 3.2 V"), every run is
 reported as pages you can open anywhere, and every unit's runs are kept under its chip's own id.
 
-Part of [Hardcraft](https://hardcraft.ai): open bench tools for embedded developers, designed with AI.
+[TestCraft](https://hardcraft.ai/testcraft/) is part of [Hardcraft](https://hardcraft.ai): open bench tools for embedded developers, designed with AI.
 
 > **Status:** early. Suites, keyword libraries in any language, checks with limits, stages and options, the report
 > and log pages, JUnit XML and the history per unit work. The plan is in [docs/plan.md](docs/plan.md).
